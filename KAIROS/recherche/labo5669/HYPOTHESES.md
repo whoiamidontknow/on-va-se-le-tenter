@@ -419,3 +419,32 @@ R +0,10 ± 0,12), p_A 0,012 / p_B 0,015 / p_L 0,016 pour un seuil de 0,0042. Sur
 −0,15 et +0,06. Apport au 56 en alertes (56 + rattrapage − 56 seul) : de signe changeant d'une moitié à l'autre (ex.
 15 min MNQ (a) −4 685 $ sur H1, +5 657 $ sur H2), négatif sur les deux moitiés en 5 min MES. Avec la définition fautive,
 le même calcul donnait 5 « candidats » : tout l'effet venait du filtre sur la couleur finale.
+
+## INDEX — stop et objectif indexés sur le contexte du trade (écrit le 01/12/2026, avant toute mesure ; demande de Jeremy relayée par DAEMON)
+Question : une géométrie qui CHANGE selon le contexte améliore-t-elle le 56 en lecture alertes ? (Déjà au registre : géométrie
+fixe, 24 cases ; filtres de régime F4. Jamais une géométrie indexée.)
+**Base** : 56 en lecture b (gob_L / gob_S = alertes), fiable/ 15 min puis 5 min, MNQ et MES, 17/10/2023 → 13/11/2026 ;
+H1 → 01/05/2025 (apprentissage), H2 après (test, une seule lecture). Moteur complet/moteur.py (remplissage ouverture suivante
++ 1 tick, stop + 1 tick, 1,25 $ par contrat et par côté, 2 contrats, une position à la fois, sortie `fin`), sortie au temps
+16 bougies inchangée. H2 a déjà servi à mesurer le 56 fixe (contaminée pour lui) ; aucune géométrie indexée n'y a été mesurée.
+**Indexations (4, aucune autre)**, tranche lue à la clôture de la bougie de décision i (rien de postérieur) :
+- I1 volatilité : vr = ATR14(i) / moyenne de l'ATR14 sur les 96 bougies finissant en i ; 3 tranches, bornes = terciles de vr
+  sur les décisions du 56 (alertes) de H1.
+- I2 séance, heure de Paris de l'ouverture de la bougie d'entrée i + 1 : Asie 0h-9h ; Londres/Europe 9h-ouverture US (9h30
+  New York convertie en heure de Paris) ; Europe + US ouverture US-17h30 ; US seul 17h30-24h.
+- I3 force du signal : GODLIKE (long : b1 ≥ 0,025 et b4 ≥ 0,025 ; court : b1 ≤ −0,025 et b4 ≤ −0,025, comme LUCIDBOTV2) contre
+  « 56 seul » (le reste). Pour les entrées tirées au hasard, la tranche se lit de la même façon dans le sens tiré.
+- I1×I2 : produit des deux (12 tranches).
+**Apprentissage, H1 seulement** : grille stop {1,5 ; 2 ; 3 ; 4} ATR × objectif {0,5 ; 0,6667 ; 1 ; 1,5 ; 2} R (20 cases). Une
+tranche reçoit sa propre géométrie seulement si elle compte ≥ 60 trades sur H1 dans la séquence du 56 à géométrie fixe ;
+sinon 3 ATR / 0,6667 R. Pour chaque tranche admise, séparément : la case qui maximise le P&L H1 de la séquence ENTIÈRE du 56
+où seule cette tranche change de géométrie (les autres restent à 3 / 0,6667) ; puis les choix des tranches sont réunis en
+une règle (un seul passage, pas d'itération). Égalité : la première case dans l'ordre de la grille.
+**Mesure sur H2 (12 + 4 = 16 tests : 4 indexations × 2 instruments × 2 unités)** : chaque règle indexée contre
+(a) la géométrie fixe 3 ATR / 0,6667 R sur les mêmes alertes ; (b) le hasard : moteur.hasard références A (sens au hasard,
+même part de longs), B (sens du déclencheur), L (long seulement), mêmes heures, même nombre de trades, la MÊME règle indexée
+appliquée à chaque entrée tirée (tranche de la bougie tirée), 2 000 tirages. p = (tirages ≥ obs + 1) / (N + 1).
+**Critères d'un candidat** : P&L H1 indexé > 0 ; P&L H2 indexé > 0 ET > P&L H2 fixe ; p_A, p_B, p_L sur H2 < 0,05 / 16
+(0,0031). Un candidat n'est pas une solution : vérificateur indépendant (liste des trades) avant toute annonce.
+**Rendu** : par indice × unité, fixe contre indexé, H1 et H2, en lecture alertes : trades, gagnants, perdants, P&L, pire
+creux ; géométries retenues par tranche. Descriptif seulement : la case que H2 aurait choisie pour chaque tranche (stabilité).
