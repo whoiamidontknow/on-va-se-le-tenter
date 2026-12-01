@@ -1,0 +1,676 @@
+{
+ "MNQ_15_I1": {
+  "vr bas": {
+   "trades_H1": 79,
+   "geo": [
+    4,
+    2
+   ],
+   "geo_si_H2": [
+    4,
+    1
+   ]
+  },
+  "vr moyen": {
+   "trades_H1": 74,
+   "geo": [
+    2,
+    1
+   ],
+   "geo_si_H2": [
+    4,
+    0.5
+   ]
+  },
+  "vr haut": {
+   "trades_H1": 83,
+   "geo": [
+    1.5,
+    1
+   ],
+   "geo_si_H2": null
+  }
+ },
+ "MNQ_15_I2": {
+  "Asie": {
+   "trades_H1": 72,
+   "geo": [
+    4,
+    0.5
+   ],
+   "geo_si_H2": [
+    3,
+    2
+   ]
+  },
+  "Londres/Europe": {
+   "trades_H1": 61,
+   "geo": [
+    2,
+    1.5
+   ],
+   "geo_si_H2": [
+    4,
+    0.5
+   ]
+  },
+  "Europe + US": {
+   "trades_H1": 55,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "US seul": {
+   "trades_H1": 48,
+   "geo": null,
+   "geo_si_H2": null
+  }
+ },
+ "MNQ_15_I3": {
+  "56 seul": {
+   "trades_H1": 61,
+   "geo": [
+    1.5,
+    1.5
+   ],
+   "geo_si_H2": [
+    4,
+    0.5
+   ]
+  },
+  "GODLIKE": {
+   "trades_H1": 175,
+   "geo": [
+    2,
+    0.6667
+   ],
+   "geo_si_H2": [
+    3,
+    0.6667
+   ]
+  }
+ },
+ "MNQ_15_I1xI2": {
+  "vr bas · Asie": {
+   "trades_H1": 39,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr bas · Londres/Europe": {
+   "trades_H1": 39,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr bas · Europe + US": {
+   "trades_H1": 0,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr bas · US seul": {
+   "trades_H1": 1,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · Asie": {
+   "trades_H1": 31,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · Londres/Europe": {
+   "trades_H1": 21,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · Europe + US": {
+   "trades_H1": 20,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · US seul": {
+   "trades_H1": 2,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · Asie": {
+   "trades_H1": 2,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · Londres/Europe": {
+   "trades_H1": 1,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · Europe + US": {
+   "trades_H1": 35,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · US seul": {
+   "trades_H1": 45,
+   "geo": null,
+   "geo_si_H2": null
+  }
+ },
+ "MES_15_I1": {
+  "vr bas": {
+   "trades_H1": 82,
+   "geo": [
+    2,
+    2
+   ],
+   "geo_si_H2": [
+    4,
+    0.5
+   ]
+  },
+  "vr moyen": {
+   "trades_H1": 91,
+   "geo": [
+    1.5,
+    0.5
+   ],
+   "geo_si_H2": [
+    3,
+    0.6667
+   ]
+  },
+  "vr haut": {
+   "trades_H1": 90,
+   "geo": [
+    4,
+    0.5
+   ],
+   "geo_si_H2": [
+    3,
+    1
+   ]
+  }
+ },
+ "MES_15_I2": {
+  "Asie": {
+   "trades_H1": 75,
+   "geo": [
+    2,
+    2
+   ],
+   "geo_si_H2": [
+    3,
+    0.6667
+   ]
+  },
+  "Londres/Europe": {
+   "trades_H1": 68,
+   "geo": [
+    2,
+    2
+   ],
+   "geo_si_H2": [
+    4,
+    0.5
+   ]
+  },
+  "Europe + US": {
+   "trades_H1": 56,
+   "geo": null,
+   "geo_si_H2": [
+    1.5,
+    1
+   ]
+  },
+  "US seul": {
+   "trades_H1": 64,
+   "geo": [
+    4,
+    0.5
+   ],
+   "geo_si_H2": null
+  }
+ },
+ "MES_15_I3": {
+  "56 seul": {
+   "trades_H1": 71,
+   "geo": [
+    3,
+    1
+   ],
+   "geo_si_H2": null
+  },
+  "GODLIKE": {
+   "trades_H1": 192,
+   "geo": [
+    4,
+    0.5
+   ],
+   "geo_si_H2": [
+    4,
+    0.5
+   ]
+  }
+ },
+ "MES_15_I1xI2": {
+  "vr bas · Asie": {
+   "trades_H1": 38,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr bas · Londres/Europe": {
+   "trades_H1": 40,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr bas · Europe + US": {
+   "trades_H1": 3,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr bas · US seul": {
+   "trades_H1": 1,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · Asie": {
+   "trades_H1": 32,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · Londres/Europe": {
+   "trades_H1": 27,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · Europe + US": {
+   "trades_H1": 24,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · US seul": {
+   "trades_H1": 8,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · Asie": {
+   "trades_H1": 5,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · Londres/Europe": {
+   "trades_H1": 1,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · Europe + US": {
+   "trades_H1": 29,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · US seul": {
+   "trades_H1": 55,
+   "geo": null,
+   "geo_si_H2": null
+  }
+ },
+ "MNQ_5_I1": {
+  "vr bas": {
+   "trades_H1": 158,
+   "geo": [
+    4,
+    2
+   ],
+   "geo_si_H2": [
+    1.5,
+    0.5
+   ]
+  },
+  "vr moyen": {
+   "trades_H1": 158,
+   "geo": [
+    4,
+    1.5
+   ],
+   "geo_si_H2": [
+    1.5,
+    2
+   ]
+  },
+  "vr haut": {
+   "trades_H1": 171,
+   "geo": [
+    3,
+    2
+   ],
+   "geo_si_H2": [
+    1.5,
+    0.6667
+   ]
+  }
+ },
+ "MNQ_5_I2": {
+  "Asie": {
+   "trades_H1": 158,
+   "geo": [
+    3,
+    0.5
+   ],
+   "geo_si_H2": [
+    4,
+    1.5
+   ]
+  },
+  "Londres/Europe": {
+   "trades_H1": 168,
+   "geo": [
+    1.5,
+    0.5
+   ],
+   "geo_si_H2": [
+    1.5,
+    2
+   ]
+  },
+  "Europe + US": {
+   "trades_H1": 67,
+   "geo": [
+    3,
+    2
+   ],
+   "geo_si_H2": [
+    4,
+    0.5
+   ]
+  },
+  "US seul": {
+   "trades_H1": 94,
+   "geo": [
+    4,
+    1.5
+   ],
+   "geo_si_H2": [
+    1.5,
+    0.6667
+   ]
+  }
+ },
+ "MNQ_5_I3": {
+  "56 seul": {
+   "trades_H1": 132,
+   "geo": [
+    4,
+    2
+   ],
+   "geo_si_H2": [
+    3,
+    1
+   ]
+  },
+  "GODLIKE": {
+   "trades_H1": 355,
+   "geo": [
+    3,
+    2
+   ],
+   "geo_si_H2": [
+    1.5,
+    0.6667
+   ]
+  }
+ },
+ "MNQ_5_I1xI2": {
+  "vr bas · Asie": {
+   "trades_H1": 143,
+   "geo": [
+    4,
+    2
+   ],
+   "geo_si_H2": [
+    4,
+    0.6667
+   ]
+  },
+  "vr bas · Londres/Europe": {
+   "trades_H1": 4,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr bas · Europe + US": {
+   "trades_H1": 0,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr bas · US seul": {
+   "trades_H1": 11,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · Asie": {
+   "trades_H1": 14,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · Londres/Europe": {
+   "trades_H1": 94,
+   "geo": [
+    3,
+    1.5
+   ],
+   "geo_si_H2": [
+    1.5,
+    2
+   ]
+  },
+  "vr moyen · Europe + US": {
+   "trades_H1": 3,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · US seul": {
+   "trades_H1": 47,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · Asie": {
+   "trades_H1": 1,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · Londres/Europe": {
+   "trades_H1": 70,
+   "geo": [
+    1.5,
+    0.5
+   ],
+   "geo_si_H2": null
+  },
+  "vr haut · Europe + US": {
+   "trades_H1": 64,
+   "geo": [
+    3,
+    2
+   ],
+   "geo_si_H2": [
+    4,
+    0.5
+   ]
+  },
+  "vr haut · US seul": {
+   "trades_H1": 36,
+   "geo": null,
+   "geo_si_H2": null
+  }
+ },
+ "MES_5_I1": {
+  "vr bas": {
+   "trades_H1": 155,
+   "geo": [
+    2,
+    2
+   ],
+   "geo_si_H2": [
+    1.5,
+    0.5
+   ]
+  },
+  "vr moyen": {
+   "trades_H1": 153,
+   "geo": [
+    4,
+    2
+   ],
+   "geo_si_H2": [
+    3,
+    0.5
+   ]
+  },
+  "vr haut": {
+   "trades_H1": 164,
+   "geo": [
+    3,
+    2
+   ],
+   "geo_si_H2": [
+    1.5,
+    1.5
+   ]
+  }
+ },
+ "MES_5_I2": {
+  "Asie": {
+   "trades_H1": 147,
+   "geo": [
+    3,
+    1.5
+   ],
+   "geo_si_H2": [
+    1.5,
+    0.5
+   ]
+  },
+  "Londres/Europe": {
+   "trades_H1": 175,
+   "geo": [
+    1.5,
+    0.5
+   ],
+   "geo_si_H2": [
+    3,
+    0.5
+   ]
+  },
+  "Europe + US": {
+   "trades_H1": 47,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "US seul": {
+   "trades_H1": 103,
+   "geo": [
+    4,
+    2
+   ],
+   "geo_si_H2": [
+    2,
+    0.5
+   ]
+  }
+ },
+ "MES_5_I3": {
+  "56 seul": {
+   "trades_H1": 144,
+   "geo": [
+    4,
+    2
+   ],
+   "geo_si_H2": [
+    2,
+    0.6667
+   ]
+  },
+  "GODLIKE": {
+   "trades_H1": 328,
+   "geo": [
+    4,
+    2
+   ],
+   "geo_si_H2": [
+    3,
+    0.5
+   ]
+  }
+ },
+ "MES_5_I1xI2": {
+  "vr bas · Asie": {
+   "trades_H1": 136,
+   "geo": [
+    4,
+    1.5
+   ],
+   "geo_si_H2": [
+    1.5,
+    0.5
+   ]
+  },
+  "vr bas · Londres/Europe": {
+   "trades_H1": 6,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr bas · Europe + US": {
+   "trades_H1": 0,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr bas · US seul": {
+   "trades_H1": 13,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · Asie": {
+   "trades_H1": 10,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · Londres/Europe": {
+   "trades_H1": 91,
+   "geo": [
+    4,
+    2
+   ],
+   "geo_si_H2": [
+    1.5,
+    1
+   ]
+  },
+  "vr moyen · Europe + US": {
+   "trades_H1": 3,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr moyen · US seul": {
+   "trades_H1": 49,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · Asie": {
+   "trades_H1": 1,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · Londres/Europe": {
+   "trades_H1": 78,
+   "geo": [
+    1.5,
+    0.5
+   ],
+   "geo_si_H2": null
+  },
+  "vr haut · Europe + US": {
+   "trades_H1": 44,
+   "geo": null,
+   "geo_si_H2": null
+  },
+  "vr haut · US seul": {
+   "trades_H1": 41,
+   "geo": null,
+   "geo_si_H2": null
+  }
+ }
+}

@@ -448,3 +448,13 @@ appliquée à chaque entrée tirée (tranche de la bougie tirée), 2 000 tirages
 (0,0031). Un candidat n'est pas une solution : vérificateur indépendant (liste des trades) avant toute annonce.
 **Rendu** : par indice × unité, fixe contre indexé, H1 et H2, en lecture alertes : trades, gagnants, perdants, P&L, pire
 creux ; géométries retenues par tranche. Descriptif seulement : la case que H2 aurait choisie pour chaque tranche (stabilité).
+**Résultat INDEX (01/12, fiable/indexe.py, indexe_resultats.csv, indexe_geometries.json).** Contrôle : la géométrie fixe
+redonne la référence (MNQ 15 min H1 : 236 trades, +3 515 $). **Aucun candidat (0 sur 16).** Sur H2, aucune règle indexée ne
+fait mieux que la géométrie fixe : 14 font moins bien, 2 sont identiques (I1×I2 en 15 min : aucune tranche n'atteint 60
+trades, donc géométrie fixe partout). P&L H2 à 2 contrats, fixe → indexées (I1 / I2 / I3 / I1×I2) : MNQ 15 min +1 410 →
+−1 859 / −703 / −6 343 / +1 410 ; MES 15 min +1 150 → −3 350 / −3 258 / −415 / +1 150 ; MNQ 5 min +2 848 → +1 220 / −2 588 /
++473 / −79 ; MES 5 min −3 718 → −5 108 / −5 220 / −5 553 / −5 840. Sur H1 (apprentissage) l'indexation gagnait 2 000 à
+6 000 $ de plus dans presque tous les cas : c'est du surapprentissage. Le hasard fait aussi bien que la règle indexée sur H2
+dans 8 à 89 % des tirages (p de 0,08 à 0,89). La géométrie que H2 aurait choisie diffère de celle de H1 pour presque
+toutes les tranches (ex. MNQ 5 min, vr bas : 4 ATR / 2 R sur H1, 1,5 ATR / 0,5 R sur H2) : la bonne géométrie d'un contexte
+ne se maintient pas d'une période à l'autre.
