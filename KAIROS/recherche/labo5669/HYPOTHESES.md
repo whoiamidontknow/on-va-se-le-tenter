@@ -495,3 +495,11 @@ f_fiForming (HA close = moyenne de l'ouverture, du plus haut, du plus bas réels
 clôture réelle de la bougie i ; HA open de la bougie 15 min = (HA open + HA close) / 2 de la précédente, calculés sur les vrais
 prix 15 min). En 5 min, aucune bougie n'est à cheval sur deux bougies 15 min. Validation préalable inchangée (b1 exporté
 redonné par la même reconstruction en 1 h, da15m redonné, ≥ 99 % des signes chacun).
+**Résultat F15, extension 5 min (02/12, fiable/f15.py, f15_resultats_5min.csv).** Validation : la reconstruction redonne le
+b1 exporté (signes 99,998 % MNQ / 99,9995 % MES, écart médian 0) et da15m (100 %) : F15b et F15kf testables. Référence sans
+filtre identique à INDEX (MNQ H1 487 trades +762 $). **Aucun candidat (0 sur 6).** MNQ : les trois filtres améliorent H1
+(+1 260 à +2 038 $ contre +762 $) mais dégradent H2 (F15k −52 $, F15b +631 $, F15kf −3 045 $ contre +2 848 $ sans filtre ;
+p retrait 0,92 à 0,99). MES : le 56 perd sur les deux moitiés ; les filtres perdent moins (H2 F15k −1 773 $, F15b −2 588 $,
+F15kf −1 080 $ contre −3 718 $) parce qu'ils prennent moins de trades : retirer au hasard le même nombre de décisions fait aussi
+bien (p 0,09 à 0,32). Pertes évitées et gains perdus restent dans la même proportion (ex. MNQ H2 F15k : 76 perdants sur 201
+évités, 13 328 $, contre 87 gagnants sur 216 perdus, 16 732 $). Le volet 2 min attend les exports.
