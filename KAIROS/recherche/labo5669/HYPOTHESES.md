@@ -485,3 +485,13 @@ p = (tirages ≥ obs + 1) / (N + 1).
 **Rendu** : par indice, sans filtre / F15k / F15b / F15kf, H1 et H2 : trades, gagnants, perdants, P&L, pire creux ; part des
 pertes évitées et des gains perdus (trades du 56 sans filtre dont la décision est retirée : perdants retirés / perdants,
 gagnants retirés / gagnants, et en $).
+**Extension 5 min (écrite le 02/12, avant toute mesure ; question de Jeremy via DAEMON).** Même protocole F15 (F15k, F15b,
+F15kf) appliqué au 56 en 5 min, MNQ et MES, sur fiable/5min, découpe habituelle H1 17/10/2023 → 01/05/2025, H2 → 13/11/2026,
+lecture alertes, 3 ATR / 0,6667 R / 16 bougies, 2 contrats ; comparaison au 5 min sans filtre et aux retraits au hasard.
+6 tests de plus : 12 au total (2 min + 5 min), seuil corrigé 0,05 / 12 = 0,0042 pour les deux unités. Définitions alignées
+sur le code de Strat5669_FIABLE (302cb5f) : k = dernière bougie 15 min terminée (la bougie 15 min qui vient de finir quand la
+bougie du graphique la ferme), corps HA > 0 long / ≤ 0 court = bit da15m ; b = bougie 15 min en cours reconstituée comme
+f_fiForming (HA close = moyenne de l'ouverture, du plus haut, du plus bas réels depuis le début de la bougie 15 min et de la
+clôture réelle de la bougie i ; HA open de la bougie 15 min = (HA open + HA close) / 2 de la précédente, calculés sur les vrais
+prix 15 min). En 5 min, aucune bougie n'est à cheval sur deux bougies 15 min. Validation préalable inchangée (b1 exporté
+redonné par la même reconstruction en 1 h, da15m redonné, ≥ 99 % des signes chacun).
