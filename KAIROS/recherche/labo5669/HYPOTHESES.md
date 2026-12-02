@@ -458,3 +458,30 @@ trades, donc géométrie fixe partout). P&L H2 à 2 contrats, fixe → indexées
 dans 8 à 89 % des tirages (p de 0,08 à 0,89). La géométrie que H2 aurait choisie diffère de celle de H1 pour presque
 toutes les tranches (ex. MNQ 5 min, vr bas : 4 ATR / 2 R sur H1, 1,5 ATR / 0,5 R sur H2) : la bonne géométrie d'un contexte
 ne se maintient pas d'une période à l'autre.
+
+## F15 — bougies 15 min dans le sens du 56 en 2 min (écrit le 02/12/2026, AVANT d'avoir les données 2 min ; demande de Jeremy via DAEMON)
+Question : en 2 min, exiger aussi la couleur Dashator 15 min dans le sens du trade évite-t-il des pertes ?
+**Données** : Relevé complet (KAIROS/dataset/RELEVE_COMPLET.pine, inchangé) sur MNQ1! et MES1! en 2 min, à recevoir dans
+~/ERGON/KAIROS-data/fiable/2min. Découpe : si l'export commence au plus tard le 17/10/2023, H1 = 17/10/2023 → 01/05/2025,
+H2 = 01/05/2025 → fin ; sinon deux moitiés de même durée (date de coupure = milieu de la plage exportée). H2 lue une fois.
+**Base** : 56 en lecture b (gob, alertes) sur 2 min, moteur complet/moteur.py, 3 ATR / 0,6667 R / 16 bougies, 2 contrats,
+une position à la fois, coûts habituels.
+**Filtres (3, aucun autre)**, ajoutés à la décision de la bougie 2 min i :
+- F15k : couleur Dashator de la dernière bougie 15 min TERMINÉE dans le sens du trade = bit `da15m` du Relevé (lecture
+  sans fuite du script : bougie [1], ou la bougie qui vient de finir quand la bougie 2 min se ferme après sa fin).
+- F15b : Dashator 15 min de la bougie EN COURS tel que connu à la clôture de i, reconstruit en Python comme f_forming du
+  script (HA close = moyenne OHLC réelle depuis le début de la bougie 15 min, HA open de la bougie, ATR 14 en RMA avec le
+  range en cours ; HA et ATR des bougies 15 min terminées calculés sur les vrais prix 15 min de fiable/15min) ; long si
+  corps > 0, court si ≤ 0 (comme le 1 h / 4 h du 56).
+- F15kf : F15k ET |corps / ATR| de cette bougie 15 min terminée > médiane apprise sur les décisions du 56 de H1.
+**Validation préalable de la reconstruction (avant toute mesure de P&L)** : la même reconstruction appliquée au 1 h doit
+redonner le b1 exporté (signe identique ≥ 99 % des bougies) et la couleur 15 min terminée reconstruite doit redonner
+`da15m` (≥ 99 %). Sinon F15b / F15kf sont déclarés non testables et seul F15k est mesuré.
+**Tests** : 3 filtres × 2 instruments = 6. **Référence hasard** : retirer au hasard, parmi les décisions du 56 de la même
+moitié, autant de décisions que le filtre en retire, puis enchaîner (une position à la fois) ; 2 000 tirages ;
+p = (tirages ≥ obs + 1) / (N + 1).
+**Critères d'un candidat** : P&L filtré > P&L sans filtre sur H1 ET sur H2 ; P&L filtré H2 > 0 ; p (H2) < 0,05 / 6
+(0,0083). Un candidat n'est pas une solution : vérificateur indépendant avant toute annonce.
+**Rendu** : par indice, sans filtre / F15k / F15b / F15kf, H1 et H2 : trades, gagnants, perdants, P&L, pire creux ; part des
+pertes évitées et des gains perdus (trades du 56 sans filtre dont la décision est retirée : perdants retirés / perdants,
+gagnants retirés / gagnants, et en $).
