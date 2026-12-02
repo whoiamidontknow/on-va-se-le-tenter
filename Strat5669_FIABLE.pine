@@ -14,6 +14,8 @@
 // nés après coup, règle CORRIGÉE de KAIROS (labo5669/HYPOTHESES.md, fiable/rattrapage.py) ;
 // modes a / b / c comme le labo, d = mêmes distances en points que le trade d'origine.
 // Commentaire « [rattrapage a/b/c/d] », alertes préfixées RATTRAPAGE.
+// 02/12 : « Filtre 15 min (sens) » (Désactivé par défaut) pour les graphiques 2 min : Dashator
+// 15 min dans le sens du trade, bougie terminée (k) ou en cours reconstituée (b), sans fuite.
 // 25/11 : « Graphique = alertes » (décoché par défaut) : le trade n'est pris que si le 56
 // est aussi vrai avec le Dashator 1 h / 4 h en cours (go56b) : le graphique ne garde que
 // les trades que le direct aurait pris.
@@ -1492,6 +1494,10 @@ grp_rat = "★ Ajouts — Rattrapage"
 rt_mode   = input.string("Désactivé", "Rattrapage", group=grp_rat,
      options=["Désactivé", "a · stop / objectif recalculés depuis l'entrée", "b · comme a, si écart à l'entrée d'origine < 1 ATR", "c · stop / objectif d'origine (prix absolus)", "d · mêmes distances en points que l'origine"],
      tooltip="Prend après coup un trade du 56 resté sans alerte, à la 1re clôture (dans les 16 bougies) où sa décision devient vraie avec ce qui est connu alors ; sortie au temps après le reste des 16 bougies. a : 3 ATR / 0,6667 R depuis l'entrée ; b : comme a si à moins de 1 ATR de l'entrée d'origine ; c : stop et objectif d'origine si le prix est encore entre ; d : mêmes distances en points que l'origine. « [rattrapage x] » dans la liste, alertes RATTRAPAGE. Labo (a, b, c) : NON. Défaut : Désactivé.")
+grp_f15 = "★ Ajouts — Filtre 15 min"
+f15_mode  = input.string("Désactivé", "Filtre 15 min (sens)", group=grp_f15,
+     options=["Désactivé", "k : dernière bougie 15 min terminée", "b : bougie 15 min en cours"],
+     tooltip="Pour les graphiques sous 15 min (2 min). Un long n'est pris que si le Dashator 15 min (corps HA, même calcul que le 1 h / 4 h) est haussier, un short que s'il est baissier ; s'applique au 56, à la reprise et au rattrapage. k : dernière bougie 15 min TERMINÉE. b : bougie 15 min EN COURS reconstituée à la clôture de la bougie du graphique (comme la fiabilité), sans fuite. Sans effet à partir de 15 min. Pas encore testé au labo (pas de données 2 min). Défaut : Désactivé.")
 
 var int ses_dayN = 0
 if ta.change(time("D")) != 0
@@ -2199,6 +2205,22 @@ f_fiForming(simple string tf, float haO, float haCp, float atrP) =>
 [fi4o, fi4cp, fi4a] = request.security(syminfo.tickerid, "240", [open, close[1], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
 [fi1b, fi1t] = f_fiForming("60", fi1o, fi1cp, fi1a)
 [fi4b, fi4t] = f_fiForming("240", fi4o, fi4cp, fi4a)
+// Filtre 15 min (f15_mode, 02/12) : Dashator 15 min, sans fuite.
+// k : bougie 15 min terminée ([1], ou [0] sur la bougie du graphique qui la ferme, comme ds_k4 de RELEVE_COMPLET.pine) ;
+// b : bougie 15 min en cours reconstituée comme fi1b / fi4b.
+[q15b0, q15a0, q15b1, q15a1, fi15o, fi15cp] = request.security(syminfo.tickerid, "15", [close - open, ta.atr(14), (close - open)[1], ta.atr(14)[1], open, close[1]], lookahead=barmerge.lookahead_on)
+[fi15b, fi15t] = f_fiForming("15", fi15o, fi15cp, q15a1)
+f15_act = f15_mode != "Désactivé" and timeframe.in_seconds() < 900
+f15_fin = time_close - time("15") >= 900000
+f15_bd  = str.startswith(f15_mode, "k") ? (f15_fin ? q15b0 : q15b1) : fi15b
+f15_at  = str.startswith(f15_mode, "k") ? (f15_fin ? q15a0 : q15a1) : fi15t
+f15_L   = not f15_act or (not na(f15_bd) and (f_dshMin <= 0 ? f15_bd > 0 : f15_bd >= f_dshMin * f15_at))
+f15_S   = not f15_act or (not na(f15_bd) and (f_dshMin <= 0 ? f15_bd <= 0 : f15_bd <= -f_dshMin * f15_at))
+if barstate.islast and f15_mode != "Désactivé" and not f15_act
+    var label f15_note = na
+    label.delete(f15_note)
+    f15_note := label.new(bar_index, low, "Filtre 15 min sans effet : unité du graphique ≥ 15 min", style=label.style_label_up,
+         color=color.new(color.orange, 20), textcolor=color.white, size=size.small)
 fi_v1 = fi1t > 0 ? math.round(fi1b / fi1t, 3) : na
 fi_v4 = fi4t > 0 ? math.round(fi4b / fi4t, 3) : na
 // part écoulée à la clôture de la bougie (heure de Paris, comme le labo)
@@ -2264,7 +2286,7 @@ bool entree_S = false
 if rp_arme and not fin_apres and not na(r_c)
     rp_arme := false
     dedans = rp_dir > 0 ? (r_c > rp_stop and r_c < rp_tp) : (r_c < rp_stop and r_c > rp_tp)
-    if x_repOn and pos == 0 and tr_dir == 0 and dedans
+    if x_repOn and pos == 0 and tr_dir == 0 and dedans and (rp_dir > 0 ? f15_L : f15_S)
         d = rp_dir
         tr_dir    := d
         tr_fixe   := false
@@ -2314,7 +2336,7 @@ if rp_arme and not fin_apres and not na(r_c)
         ex_go   := true
         ex_stop := rp_stop
         ex_tp1  := rp_tp
-if pos == 0 and tr_dir == 0 and (go_long or go_short) and fi_ok and ga_ok
+if pos == 0 and tr_dir == 0 and (go_long or go_short) and fi_ok and ga_ok and (go_long ? f15_L : f15_S)
     d  = go_long ? 1 : -1
     e0 = r_c
     if nv_stopNv or nv_tpNv
@@ -2496,7 +2518,7 @@ if rt_on
                 array.remove(rt_f1, k), array.remove(rt_f4, k), array.remove(rt_at, k), array.remove(rt_o1, k)
             else
                 k += 1
-    if rg != 0 and pos == 0 and tr_dir == 0
+    if rg != 0 and pos == 0 and tr_dir == 0 and (rg > 0 ? f15_L : f15_S)
         d    = rg
         nAbs = rt_v == "c"
         dist = nAbs ? math.abs(r_c - rS) : x_atrK * rAt
