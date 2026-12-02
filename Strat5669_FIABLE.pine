@@ -1498,6 +1498,8 @@ grp_f15 = "★ Ajouts — Filtre 15 min"
 f15_mode  = input.string("Désactivé", "Filtre 15 min (sens)", group=grp_f15,
      options=["Désactivé", "k : dernière bougie 15 min terminée", "b : bougie 15 min en cours"],
      tooltip="Pour les graphiques sous 15 min (2 min). Un long n'est pris que si le Dashator 15 min (corps HA, même calcul que le 1 h / 4 h) est haussier, un short que s'il est baissier ; s'applique au 56, à la reprise et au rattrapage. k : dernière bougie 15 min TERMINÉE. b : bougie 15 min EN COURS reconstituée à la clôture de la bougie du graphique (comme la fiabilité), sans fuite. Sans effet à partir de 15 min. Pas encore testé au labo (pas de données 2 min). Défaut : Désactivé.")
+// préfixe de TOUTES les alertes (02/12) : vide avec les réglages par défaut
+al_px = (f15_mode == "Désactivé" ? "" : str.startswith(f15_mode, "k") ? "[F15 k] " : "[F15 b] ") + (ga_on ? "[GA] " : "")
 
 var int ses_dayN = 0
 if ta.change(time("D")) != 0
@@ -2156,7 +2158,7 @@ if pos != 0
             rp_slNom := tr_slNom
             rp_tpNom := tr_tpNom
         if al_on
-            alert((tr_rep ? "REPRISE · " : tr_rat ? "RATTRAPAGE · " : "") + syminfo.ticker + " · FERMER la position maintenant : fin de la fenêtre de trading" + f_finTxt(), alert.freq_once_per_bar_close)
+            alert(al_px + (tr_rep ? "REPRISE · " : tr_rat ? "RATTRAPAGE · " : "") + syminfo.ticker + " · FERMER la position maintenant : fin de la fenêtre de trading" + f_finTxt(), alert.freq_once_per_bar_close)
     else if tr_dir > 0 and oppL
         strategy.close("L", comment="Signal opposé")
         sortie_marq := true
@@ -2167,7 +2169,7 @@ if pos != 0
         strategy.close_all(comment="Temps (" + str.tostring(x_tBar) + " bougies)")
         sortie_marq := true
         if al_on
-            alert((tr_rep ? "REPRISE · " : tr_rat ? "RATTRAPAGE · " : "") + syminfo.ticker + " · FERMER la position maintenant : " + str.tostring(x_tBar) + " bougies écoulées (ni stop ni objectif)" + f_finTxt(), alert.freq_once_per_bar_close)
+            alert(al_px + (tr_rep ? "REPRISE · " : tr_rat ? "RATTRAPAGE · " : "") + syminfo.ticker + " · FERMER la position maintenant : " + str.tostring(x_tBar) + " bougies écoulées (ni stop ni objectif)" + f_finTxt(), alert.freq_once_per_bar_close)
     // dessin du trade en cours, prolongé jusqu'à la bougie courante
     if tr_dess
         box.set_right(dr_bR, bar_index)
@@ -2326,7 +2328,7 @@ if rp_arme and not fin_apres and not na(r_c)
                  color=c_none, textcolor=c_txt, size=size.small)
         if al_on
             tSort = time_close + (x_tBar - rp_el) * timeframe.in_seconds() * 1000
-            alert("REPRISE · " + syminfo.ticker + " · " + (d > 0 ? "ACHAT (long)" : "VENTE (short)") + " au marché maintenant" +
+            alert(al_px + "REPRISE · " + syminfo.ticker + " · " + (d > 0 ? "ACHAT (long)" : "VENTE (short)") + " au marché maintenant" +
                  "\nReprise du trade fermé par la fin de fenêtre (" + str.tostring(rp_el) + " bougies déjà faites)" +
                  "\nEntrée ≈ " + f_px(r_c) +
                  "\nStop " + f_px(rp_stop) + " (" + str.tostring(math.abs(r_c - rp_stop), "0.00") + " pts)" +
@@ -2427,7 +2429,7 @@ if pos == 0 and tr_dir == 0 and (go_long or go_short) and fi_ok and ga_ok and (g
                 label.delete(array.shift(fi_labels))
         if al_on
             tSort = time_close + x_tBar * timeframe.in_seconds() * 1000
-            alert(syminfo.ticker + " · " + (d > 0 ? "ACHAT (long)" : "VENTE (short)") + " au marché maintenant" +
+            alert(al_px + syminfo.ticker + " · " + (d > 0 ? "ACHAT (long)" : "VENTE (short)") + " au marché maintenant" +
                  ((d > 0 ? gd_L : gd_S) ? "\n⭐ GODLIKE (56 + règle du 69)" : "\n56 seul : Dashator 1 h ou 4 h quasi neutre, trade fragile") +
                  "\nEntrée ≈ " + f_px(e0) +
                  "\nStop " + f_px(s0) + " (" + str.tostring(dist, "0.00") + " pts)" +
@@ -2564,7 +2566,7 @@ if rt_on
                      color=c_none, textcolor=c_txt, size=size.small)
             if al_on
                 tSort = time_close + (rt_nb - rEl) * timeframe.in_seconds() * 1000
-                alert("RATTRAPAGE · " + syminfo.ticker + " · " + (d > 0 ? "ACHAT (long)" : "VENTE (short)") + " au marché maintenant" +
+                alert(al_px + "RATTRAPAGE · " + syminfo.ticker + " · " + (d > 0 ? "ACHAT (long)" : "VENTE (short)") + " au marché maintenant" +
                      "\nTrade du 56 né après coup (origine il y a " + str.tostring(rEl) + " bougies, mode " + rt_v + ")" +
                      "\nEntrée ≈ " + f_px(r_c) +
                      "\nStop " + f_px(s0) + " (" + str.tostring(math.abs(r_c - s0), "0.00") + " pts)" +
@@ -2695,4 +2697,4 @@ if al_on and strategy.closedtrades > strategy.closedtrades[1]
     cx = strategy.closedtrades.exit_comment(kx)
     if str.startswith(cx, "Obj") or str.startswith(cx, "Stop")
         ec = strategy.closedtrades.entry_comment(kx)
-        alert((str.contains(ec, "[reprise]") ? "REPRISE · " : str.contains(ec, "[rattrapage") ? "RATTRAPAGE · " : "") + syminfo.ticker + " · trade terminé : " + (str.startswith(cx, "Obj") ? "OBJECTIF touché" : "STOP touché") + " à " + f_px(strategy.closedtrades.exit_price(kx)) + " · P&L " + str.tostring(strategy.closedtrades.profit(kx), "#,##0") + " $", alert.freq_once_per_bar_close)
+        alert(al_px + (str.contains(ec, "[reprise]") ? "REPRISE · " : str.contains(ec, "[rattrapage") ? "RATTRAPAGE · " : "") + syminfo.ticker + " · trade terminé : " + (str.startswith(cx, "Obj") ? "OBJECTIF touché" : "STOP touché") + " à " + f_px(strategy.closedtrades.exit_price(kx)) + " · P&L " + str.tostring(strategy.closedtrades.profit(kx), "#,##0") + " $", alert.freq_once_per_bar_close)
