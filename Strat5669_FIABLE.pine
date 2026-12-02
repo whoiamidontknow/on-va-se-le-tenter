@@ -14,6 +14,7 @@
 // nés après coup, règle CORRIGÉE de KAIROS (labo5669/HYPOTHESES.md, fiable/rattrapage.py) ;
 // modes a / b / c comme le labo, d = mêmes distances en points que le trade d'origine.
 // Commentaire « [rattrapage a/b/c/d] », alertes préfixées RATTRAPAGE.
+// 02/12 : « Aperçu et risques de sortie » (décoché par défaut) : affichage seulement.
 // 02/12 : « Filtre 15 min (sens) » (Désactivé par défaut) pour les graphiques 2 min : Dashator
 // 15 min dans le sens du trade, bougie terminée (k) ou en cours reconstituée (b), sans fuite.
 // 25/11 : « Graphique = alertes » (décoché par défaut) : le trade n'est pris que si le 56
@@ -1500,6 +1501,13 @@ f15_mode  = input.string("Désactivé", "Filtre 15 min (sens)", group=grp_f15,
      tooltip="Pour les graphiques sous 15 min (2 min). Un long n'est pris que si le Dashator 15 min (corps HA, même calcul que le 1 h / 4 h) est haussier, un short que s'il est baissier ; s'applique au 56, à la reprise et au rattrapage. k : dernière bougie 15 min TERMINÉE. b : bougie 15 min EN COURS reconstituée à la clôture de la bougie du graphique (comme la fiabilité), sans fuite. Sans effet à partir de 15 min. Pas encore testé au labo (pas de données 2 min). Défaut : Désactivé.")
 // préfixe de TOUTES les alertes (02/12) : vide avec les réglages par défaut
 al_px = (f15_mode == "Désactivé" ? "" : str.startswith(f15_mode, "k") ? "[F15 k] " : "[F15 b] ") + (ga_on ? "[GA] " : "")
+grp_ap = "★ Ajouts — Aperçu et risques de sortie"
+ap_on  = input.bool(false, "Afficher l'aperçu et les risques de sortie", group=grp_ap,
+     tooltip="Affichage seulement (aucun trade ne change). À plat : pour LONG et SHORT, conditions du 56 remplies / total et celles qui manquent (même lecture que la décision : Graphique = alertes et Filtre 15 min compris), fiabilité, GODLIKE. En position : distance au stop et à l'objectif, avancement, bougies écoulées, MFE / MAE, et probabilités de finir à l'objectif / au stop / au marché, comptées sur les trades PASSÉS de ce script sur ce graphique (lecture alertes seulement si Graphique = alertes est cochée). Défaut : décoché.")
+ap_pos = input.string("Top Right", "Position du tableau aperçu", group=grp_ap, options=["Top Right", "Top Left", "Bottom Left", "Middle Right", "Bottom Right"],
+     tooltip="Où placer ce tableau (le tableau de bord garde sa place). Défaut : Top Right.")
+ap_al  = input.bool(false, "Alerte : il ne manque qu'une condition", group=grp_ap,
+     tooltip="Avec « Afficher » coché : alerte à la clôture quand, à plat, il ne manque qu'UNE condition au 56 (long ou short). Peut être fréquente (souvent il ne manque que le signal). Préfixée comme les autres. Défaut : décoché.")
 
 var int ses_dayN = 0
 if ta.change(time("D")) != 0
@@ -2698,3 +2706,111 @@ if al_on and strategy.closedtrades > strategy.closedtrades[1]
     if str.startswith(cx, "Obj") or str.startswith(cx, "Stop")
         ec = strategy.closedtrades.entry_comment(kx)
         alert(al_px + (str.contains(ec, "[reprise]") ? "REPRISE · " : str.contains(ec, "[rattrapage") ? "RATTRAPAGE · " : "") + syminfo.ticker + " · trade terminé : " + (str.startswith(cx, "Obj") ? "OBJECTIF touché" : "STOP touché") + " à " + f_px(strategy.closedtrades.exit_price(kx)) + " · P&L " + str.tostring(strategy.closedtrades.profit(kx), "#,##0") + " $", alert.freq_once_per_bar_close)
+
+// ══════════════════════════════════════════════════════════════
+// ★ APERÇU ET RISQUES DE SORTIE (ap_on, 02/12) : affichage seulement, aucun ordre.
+// À plat : conditions du 56 une par une, lues comme la décision (lecture graphique, plus
+// bougie 1 h / 4 h en cours si Graphique = alertes, plus Filtre 15 min et fiabilité s'ils sont
+// actifs) : toutes vraies <=> entrée à l'ouverture suivante.
+// En position : probabilités de sortie lues dans une table remplie par les trades PASSÉS de ce
+// graphique : case = (bougies écoulées 1-4 / 5-8 / 9-12 / 13-16+) × (avancement −100 % = stop,
+// +100 % = objectif : < −50 / −50..0 / 0..50 / > 50 %), ventilée par sortie finale
+// (objectif / stop / au marché : temps, fin de fenêtre, autre). Le trade en cours n'y entre
+// qu'à sa fin.
+// ══════════════════════════════════════════════════════════════
+f_apConds(int d) =>
+    lg = d > 0
+    c1 = lg ? sig_long and not sig_short : sig_short and not sig_long
+    c2 = not f_dsh60 or ((lg ? dz_up4 : dz_dn4) and (not ga_on or (lg ? gb_up4 : gb_dn4)))
+    c3 = not f_dsh240 or ((lg ? dz_up5 : dz_dn5) and (not ga_on or (lg ? gb_up5 : gb_dn5)))
+    c4 = not f_eOn or (not na(jr_e) and (lg ? jr_e <= f_eMax : jr_e >= -f_eMax))
+    c5 = commun_ok
+    afOn = bi_on or e_sens != "Les deux" or f_feuOn or f_trOn or f_emaOn or f_detOn or f_clxOn
+    c6 = lg ? bi_okL and sens_okL and feu_okL and tr_okL and ema_okL and det_okL and clx_okL : bi_okS and sens_okS and feu_okS and tr_okS and ema_okS and det_okS and clx_okS
+    c7 = lg ? f15_L : f15_S
+    c8 = fi_ok
+    int n = 0
+    int ok = 0
+    string manque = ""
+    nCond = array.from(c1, c2, c3, c4, c5, c6, c7, c8)
+    noms = array.from("signal", "Dashator 1 h" + (ga_on ? " (en cours)" : ""), "Dashator 4 h" + (ga_on ? " (en cours)" : ""), "écart EMA50", "fenêtre / horaires", "autres filtres", "Filtre 15 min", "fiabilité")
+    actif = array.from(true, f_dsh60, f_dsh240, f_eOn, true, afOn, f15_act, fi_min > 0)
+    for k = 0 to 7
+        if array.get(actif, k)
+            n += 1
+            if array.get(nCond, k)
+                ok += 1
+            else
+                manque += (manque == "" ? "" : ", ") + array.get(noms, k)
+    [ok, n, manque]
+
+var array<float> ap_cnt   = array.new_float(48, 0)   // 16 cases × 3 sorties (objectif, stop, au marché)
+var array<int>   ap_cells = array.new_int()          // cases traversées par le trade en cours
+var array<string> ap_hist = array.new_string()       // 5 dernières bougies du trade en cours
+var float ap_pire = na
+var table ap_tb = table.new(ap_pos == "Top Left" ? position.top_left : ap_pos == "Bottom Left" ? position.bottom_left : ap_pos == "Middle Right" ? position.middle_right : ap_pos == "Bottom Right" ? position.bottom_right : position.top_right,
+     2, 13, bgcolor=color.rgb(21, 22, 45), border_width=1, border_color=color.rgb(95, 97, 125))
+f_ap(int r, string k, string v, color col) =>
+    table.cell(ap_tb, 0, r, k, text_color=color.rgb(190, 190, 205), text_size=size.small, text_halign=text.align_left)
+    table.cell(ap_tb, 1, r, v, text_color=col, text_size=size.small, text_halign=text.align_left)
+
+if ap_on
+    enPos = pos != 0 and tr_fixe and tr_dir != 0
+    // fin du trade suivi : ses cases sont ventilées selon la sortie finale
+    if not enPos and array.size(ap_cells) > 0
+        cm = strategy.closedtrades > 0 ? strategy.closedtrades.exit_comment(strategy.closedtrades - 1) : ""
+        o = str.startswith(cm, "Obj") ? 0 : str.startswith(cm, "Stop") and cm != "Stop dépassé" ? 1 : 2
+        for c in ap_cells
+            array.set(ap_cnt, c * 3 + o, array.get(ap_cnt, c * 3 + o) + 1)
+        array.clear(ap_cells)
+        array.clear(ap_hist)
+        ap_pire := na
+    if enPos
+        e   = tr_entry
+        d   = tr_dir
+        ap_pire := na(ap_pire) ? (d > 0 ? r_l : r_h) : d > 0 ? math.min(ap_pire, r_l) : math.max(ap_pire, r_h)
+        el  = na(tr_bar0) ? 1 : bar_index - tr_bar0 + 1
+        g   = (r_c - e) * d
+        dHt = na(tr_tp) ? tr_risk : (tr_tp - e) * d
+        dBs = (e - tr_stop0) * d
+        av  = g >= 0 ? (dHt > 0 ? g / dHt : na) : (dBs > 0 ? g / dBs : na)
+        cb  = math.min(3, math.max(0, int((el - 1) / 4)))
+        ca  = na(av) ? 2 : av < -0.5 ? 0 : av < 0 ? 1 : av < 0.5 ? 2 : 3
+        cell = cb * 4 + ca
+        array.push(ap_cells, cell)
+        nO = array.get(ap_cnt, cell * 3)
+        nS = array.get(ap_cnt, cell * 3 + 1)
+        nM = array.get(ap_cnt, cell * 3 + 2)
+        nT = nO + nS + nM
+        pTxt = nT == 0 ? "aucun cas" : "objectif " + str.tostring(100 * nO / nT, "0") + " % · stop " + str.tostring(100 * nS / nT, "0") + " % · marché " + str.tostring(100 * nM / nT, "0") + " % (n = " + str.tostring(nT, "0") + (nT < 20 ? ", peu de cas" : "") + ")"
+        array.push(ap_hist, str.format_time(time_close, "HH:mm", "Europe/Paris") + " · " + str.tostring(el) + (x_tBar > 0 ? "/" + str.tostring(x_tBar) : "") + " · " + (na(av) ? "—" : f_sgn(100 * av, "0") + " %") + " · " + (nT == 0 ? "aucun cas" : "obj " + str.tostring(100 * nO / nT, "0") + " / stop " + str.tostring(100 * nS / nT, "0") + " / marché " + str.tostring(100 * nM / nT, "0") + " % (n " + str.tostring(nT, "0") + ")"))
+        if array.size(ap_hist) > 5
+            array.shift(ap_hist)
+        if barstate.islast
+            table.clear(ap_tb, 0, 0, 1, 12)
+            q   = math.abs(pos)
+            vp  = syminfo.pointvalue * q
+            dSt = (r_c - tr_stop) * d
+            f_ap(0, "RISQUES DE SORTIE", (d > 0 ? "LONG ×" : "SHORT ×") + str.tostring(q) + (tr_rat ? " · rattrapage" : tr_rep ? " · reprise" : ""), color.white)
+            f_ap(1, "Stop " + f_px(tr_stop), str.tostring(dSt, "0.00") + " pts · " + str.tostring(dSt * vp, "#,##0") + " $", color.rgb(255, 82, 99))
+            f_ap(2, "Objectif " + (na(tr_tp) ? "aucun" : f_px(tr_tp)), na(tr_tp) ? "—" : str.tostring((tr_tp - r_c) * d, "0.00") + " pts · " + str.tostring((tr_tp - r_c) * d * vp, "#,##0") + " $", color.rgb(76, 175, 80))
+            f_ap(3, "Avancement (−100 % stop, +100 % objectif)", na(av) ? "—" : f_sgn(100 * av, "0") + " %", na(av) ? color.white : av >= 0 ? color.rgb(76, 175, 80) : color.rgb(255, 82, 99))
+            f_ap(4, "Bougies écoulées", str.tostring(el) + (x_tBar > 0 ? " / " + str.tostring(x_tBar) + " · sortie au temps ≈ " + str.format_time(time_close + math.max(0, x_tBar - el) * timeframe.in_seconds() * 1000, "HH:mm", "Europe/Paris") + " (Paris)" : ""), color.white)
+            f_ap(5, "MFE / MAE", f_sgn((tr_best - e) * d, "0.00") + " / " + f_sgn(-(e - ap_pire) * d, "0.00") + " pts", color.white)
+            f_ap(6, "Probabilités (passé, même case)", pTxt, nT < 20 ? color.orange : color.white)
+            f_ap(7, "Historique (5 dernières bougies)", "heure · bougie · avancement · probabilités", color.silver)
+            for k = 0 to array.size(ap_hist) - 1
+                f_ap(8 + k, "", array.get(ap_hist, array.size(ap_hist) - 1 - k), color.white)
+    else
+        [okL, nL, mqL] = f_apConds(1)
+        [okS, nS2, mqS] = f_apConds(-1)
+        if ap_al and pos == 0 and tr_dir == 0 and (nL - okL == 1 or nS2 - okS == 1)
+            alert(al_px + "APERÇU · " + syminfo.ticker + " · il ne manque qu'une condition" + (nL - okL == 1 ? " · LONG (manque : " + mqL + ")" : "") + (nS2 - okS == 1 ? " · SHORT (manque : " + mqS + ")" : ""), alert.freq_once_per_bar_close)
+        if barstate.islast
+            table.clear(ap_tb, 0, 0, 1, 12)
+            f_ap(0, "APERÇU (à plat)", "à la clôture de cette bougie", color.white)
+            f_ap(1, "LONG " + str.tostring(okL) + "/" + str.tostring(nL), okL == nL ? "conditions remplies : entrée prévue à l'ouverture" : nL - okL == 1 ? "trade possible à la prochaine clôture · manque : " + mqL : "manque : " + mqL, okL == nL ? color.rgb(76, 175, 80) : nL - okL == 1 ? color.orange : color.white)
+            f_ap(2, "SHORT " + str.tostring(okS) + "/" + str.tostring(nS2), okS == nS2 ? "conditions remplies : entrée prévue à l'ouverture" : nS2 - okS == 1 ? "trade possible à la prochaine clôture · manque : " + mqS : "manque : " + mqS, okS == nS2 ? color.rgb(255, 82, 99) : nS2 - okS == 1 ? color.orange : color.white)
+            f_ap(3, "Fiabilité (couleurs 1 h / 4 h en cours)", fi_txt, color.white)
+            f_ap(4, "GODLIKE possible", "long " + (gd_L ? "oui" : "non") + " · short " + (gd_S ? "oui" : "non"), color.white)
+
