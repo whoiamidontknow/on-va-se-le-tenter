@@ -566,3 +566,9 @@ HS − O ≥ O − BS). p = (tirages ≥ obs + 1) / (N + 1).
 **Candidat** si, sur 17/10/2023 → 31/12/2025 en compte réaliste : P&L > 0, P&L > 0 en 2024 ET en 2025, p_A et p_B < 0,01.
 Puis vérificateur indépendant. **Contrôle croisé 2026** : jours, sens et prix d'entrée identiques à l'export Pine pour ≥ 95 % des trades.
 **Rendu** : par variante et par année (2023 partiel, 2024, 2025, et 2026 à part) : trades, gagnants, perdants, P&L, pire creux.
+**Résultat SETUP_J (03/12, fiable/setup_j.py, setup_j_resultats.csv ; liste des trades en compte Pine pour le contrôle croisé :
+setup_j_trades.csv).** **Aucun candidat (0 sur 5).** Hors échantillon 17/10/2023 → 31/12/2025, compte réaliste : brut 449 trades,
+214 gagnants, −4 786 $ (creux 5 676 $), perdant chaque année (2023 −875, 2024 −2 661, 2025 −1 250) ; sans frais (compte Pine)
+−676 $. F1 −1 702 $ (165 trades), F2 −1 711 $ (247 ; seule année positive : 2025 +1 781 $), F3 −1 676 $ (54), F4 −5 918 $ (409) ;
+F1-F4 ensemble 5 trades. p_A 0,17 à 0,91, p_B 0,05 à 0,88. 2026 (→ 13/11, hors critère, période où l'idée est née), compte
+réaliste : brut −4 292 $ (185 trades), toutes les variantes négatives. Le contrôle croisé avec l'export Pine reste à faire.
