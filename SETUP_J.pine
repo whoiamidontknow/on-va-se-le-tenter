@@ -46,8 +46,8 @@ strategy("SETUP_J", overlay=true, initial_capital=50000, default_qty_type=strate
      fill_orders_on_standard_ohlc=true, max_labels_count=500, max_lines_count=500)
 
 grp = "Setup"
-t0    = input.time(timestamp("America/New_York", 2026, 1, 1, 0, 0), "Début (entrées)", group=grp)
-t1    = input.time(timestamp("America/New_York", 2099, 12, 31, 0, 0), "Fin (entrées)", group=grp)
+t0    = input.time(timestamp("2026-01-01T00:00:00-05:00"), "Début (entrées)", group=grp)
+t1    = input.time(timestamp("2099-12-31T00:00:00-05:00"), "Fin (entrées)", group=grp)
 onS   = input.bool(true, "Shorts : pump d'ouverture puis rejet de la mèche haute", group=grp)
 onL   = input.bool(true, "Longs : dump d'ouverture puis rejet de la mèche basse", group=grp)
 xAtr  = input.float(1.0, "Pump / dump depuis 9h30 NY : minimum (× ATR 15 min)", group=grp, minval=0, step=0.1)
