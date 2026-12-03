@@ -503,3 +503,28 @@ p retrait 0,92 à 0,99). MES : le 56 perd sur les deux moitiés ; les filtres pe
 F15kf −1 080 $ contre −3 718 $) parce qu'ils prennent moins de trades : retirer au hasard le même nombre de décisions fait aussi
 bien (p 0,09 à 0,32). Pertes évitées et gains perdus restent dans la même proportion (ex. MNQ H2 F15k : 76 perdants sur 201
 évités, 13 328 $, contre 87 gagnants sur 216 perdus, 16 732 $). Le volet 2 min attend les exports.
+
+## JOURNAL — ce qui distingue les gagnants des perdants des trades manuels de Jeremy (écrit le 03/12/2026, avant toute mesure ; demande de Jeremy via DAEMON)
+**Données** : export Tradezella (~/ERGON/KAIROS-data/25k funded strategie J/trades_*.csv, lu sur place, jamais copié). US500 → Relevé
+complet MES 15 min, US100 → MNQ 15 min (fiable/15min) ; XAUUSD et JP225 exclus ; entrées du 05/01/2026 au 13/11/2026.
+Heures = heure de Paris (vérifié avant mesure sur les trades d'été : écart CFD − futures entrée / sortie médian 2,7 pts en heure
+de Paris contre 13,4 pts en « CET fixe »).
+**Unité** : une position = les lignes du même symbole et du même sens ouvertes à moins de 10 min de la précédente (entrées
+fractionnées) ; P&L = somme des Net P&L ; gagnante si > 0. Les nombres de lignes sont aussi donnés.
+**Lecture** : bougie 15 min i = la dernière CLOSE avant l'entrée (t + 15 min ≤ heure d'entrée) ; 1 h / 4 h en lecture b
+(en cours, reconstituées) ou k (dernière terminée), jamais o. « Dans le sens » = long : > 0 / bit long ; court : ≤ 0 / bit court.
+**Caractéristiques (12, liste fermée)** :
+1 D1 : b1 dans le sens. 2 D4 : b4 dans le sens. 3 K4 : k4 dans le sens. 4 S56 : décision du 56 en lecture alertes (gob) dans
+le sens sur l'une des bougies i−3 … i. 5 FORT : b1 et b4 tous deux au-delà de 0,025 dans le sens (seuil GODLIKE). 6 CLX : climax
+dans le sens (bit climax achat pour un long, vente pour un court) sur l'une des bougies i−7 … i (2 h). 7 VR : vr ≥ 1 (volatilité
+au-dessus de sa moyenne 96 bougies). 8 PIV : |pW| < 1 (vrai close à moins d'1 ATR du pivot P hebdo, le seul pivot hebdo du
+Relevé). 9 HA15 : bougie HA 15 min i dans le sens (bit ha_up). 10 HEURE : entrée avant 16h00 Paris. 11 JOUR : lundi ou vendredi.
+12 ETIRE : prix étiré dans le sens (e1 > 0,6 long, < −0,6 court, la borne d'extension du 56).
+**Découpe** : H1 = 05/01 → 31/07/2026 (dont mars-avril), H2 = 01/08 → 13/11/2026.
+**Mesures** : par caractéristique, présente / absente, H1 puis H2 : positions, gagnantes, perdantes, % gagnantes, P&L.
+**Test** (12 tests, seuil 0,05 / 12 = 0,0042) : statistique = (taux de gagnantes présente − absente) sur H1 + même écart sur H2 ;
+p bilatéral par 10 000 permutations des résultats à l'intérieur de chaque moitié. **Candidat** si : même signe de l'écart de
+taux ET de l'écart de P&L moyen par position sur H1 et sur H2, au moins 5 positions dans chaque groupe et chaque moitié, et
+p < 0,0042. Échantillon petit (environ 130 lignes) : seul un effet très fort peut passer ; un échec ne prouve pas l'absence d'effet.
+**Descriptif à part (pas un test)** : fréquence de chaque caractéristique en mars-avril contre mai-13/11, positions par mois,
+durée médiane des positions.
