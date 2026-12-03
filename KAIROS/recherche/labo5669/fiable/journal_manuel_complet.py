@@ -1,9 +1,10 @@
 """03/12/2026 — tous les trades manuels de Jeremy (export Tradezella complet, 2024 → 2026).
 Positions = lignes même compte, même symbole, même sens, ouvertes à ≤ 5 min. Avant / après Heikin Ashi (08/2025).
 Ne recopie aucune note ni nom de compte.   uv run --no-project --with pandas python fiable/journal_manuel_complet.py"""
-import pandas as pd, numpy as np, glob, os
+import pandas as pd, numpy as np, glob, os, sys
 f = max(glob.glob(os.path.expanduser("~/ERGON/KAIROS-data/25k*/trades_*.csv")), key=lambda p: len(open(p, encoding="utf-8-sig").readlines()))
 d = pd.read_csv(f)
+if "--indices" in sys.argv: d = d[d.Symbol.isin(["US500", "US100"])]
 d["to"] = pd.to_datetime(d["Open Date"] + " " + d["Open Time"].str[:8]); d["tc"] = pd.to_datetime(d["Close Date"] + " " + d["Close Time"].str[:8])
 d = d.sort_values("to"); d["sd"] = d.Side.map({"long": 1, "short": -1}); d["pts"] = (d["Exit Price"] - d["Entry Price"]) * d.sd
 acc = {a: f"compte {i+1}" for i, a in enumerate(d.drop_duplicates("Account Name")["Account Name"])}
