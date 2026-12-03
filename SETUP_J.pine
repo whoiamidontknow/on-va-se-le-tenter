@@ -1,0 +1,305 @@
+//@version=6
+// SETUP_J (03/12/2026) : le setup manuel de Jeremy de mars-avril 2026 (12/13 gagnants), codé pour
+// le tester sur US500 (CAPITALCOM:US500, FTMO US500) et MES1!. Alertes seulement : aucun envoi
+// d'ordre, aucun webhook, aucun jeton.
+// Graphique : 15 min, bougies normales ou Heikin Ashi (le script lit lui-même les vrais prix).
+// Heures de New York (America/New_York) : 9h30 NY = 15h30 Paris, sauf les 2-3 semaines par an où
+// les changements d'heure US et Europe sont décalés (mars, fin octobre) : c'est alors 14h30 Paris.
+//
+// RÈGLE (valeurs par défaut entre crochets)
+//   Ouverture : O = ouverture réelle de la bougie 15 min de 9h30 NY ; HS / BS = plus haut / plus bas
+//   réels depuis 9h30 jusqu'à la bougie examinée incluse. ATR = ATR 14 (RMA) des vrais prix 15 min,
+//   lu à la clôture de la bougie examinée.
+//   Fenêtre d'entrée : bougies qui ouvrent à 9h30 NY ou après et ferment à 12h00 NY au plus tard
+//   (18h Paris). Dates Début / Fin en réglage [01/01/2026 → 2099].
+//   SHORT : pump d'ouverture HS − O ≥ x × ATR [x = 1,0] ; bougie de REJET : mèche haute
+//     (haut − max(ouverture, clôture)) ≥ y % du range (haut − bas) [y = 40 %] et clôture < ouverture.
+//   LONG (symétrique) : dump O − BS ≥ x × ATR ; mèche basse (min(ouverture, clôture) − bas) ≥ y %
+//     du range et clôture > ouverture. Longs et shorts actifs par défaut (deux cases).
+//   Entrée au marché à la CLÔTURE de la bougie de rejet. Stop = haut de la mèche + m ticks (short),
+//   bas − m ticks (long) [m = 2]. R = |entrée − stop|.
+//   TP1 = 1 R pour la moitié (arrondie en dessous) [2 contrats : 1 + 1] ; TP2 = 2 R pour le reste
+//   [réglable] ; dès TP1 touché, stop du reste à l'entrée (BE), actif à partir de la bougie suivante.
+//   Sortie au marché au plus tard à la clôture de la bougie qui ferme à 16h00 NY (22h Paris).
+//   Une position à la fois ; au plus 1 trade par jour [réglable].
+//   Stop et objectif touchés dans la même bougie : le tableau compte le stop (prudent) ; le testeur
+//   TradingView suit son propre chemin dans la bougie, d'où de petits écarts possibles.
+// FILTRES (cases, toutes décochées par défaut = setup brut), lus à la clôture de la bougie de rejet :
+//   F1 sentiment : Dashator 1 h ET 4 h dans le sens = corps de la dernière bougie Heikin Ashi 1 h / 4 h
+//      TERMINÉE (HA des vrais prix) > 0 pour un long, < 0 pour un short. Lecture sans fuite : [1], ou
+//      [0] seulement sur la bougie 15 min qui ferme la bougie 1 h / 4 h.
+//   F2 bougie HA 15 min (HA des vrais prix, bougie de rejet) dans le sens : corps > 0 long, < 0 short.
+//   F3 près du pivot hebdo : |clôture − P| < k × ATR [k = 1,0], P = (H + B + C) / 3 de la semaine
+//      précédente (vrais prix, pivot classique).
+//   F4 prix pas étiré dans le sens : short si clôture − MM20 ≥ −z × ATR, long si clôture − MM20 ≤ z × ATR
+//      [z = 1,0], MM20 = moyenne simple 20 des clôtures réelles 15 min.
+//   F5 (décision du 56 dans l'heure) : NON codé. Il faudrait recopier les 2 800 lignes de FIABLE
+//      (Signator, trendlines, Detector, Climax…) ; Pine ne lit pas les ordres d'une autre stratégie.
+// Graphique = alertes par construction : aucune lecture de bougie en cours d'une unité supérieure.
+// Tableau : une ligne par variante, simulée en parallèle sur l'historique chargé (setup brut, chaque
+// filtre seul, filtres cochés) : trades, gagnants, P&L et écart avec le setup brut. Un trade est
+// gagnant si son P&L total (TP1 + reste) est > 0. Frais : 0 par défaut (spread du CFD non compté) ;
+// si tu mets des frais dans Propriétés, mets la même valeur dans « Frais » pour le tableau.
+strategy("SETUP_J", overlay=true, initial_capital=50000, default_qty_type=strategy.fixed, default_qty_value=2,
+     commission_type=strategy.commission.cash_per_contract, commission_value=0, slippage=0, margin_long=0, margin_short=0,
+     process_orders_on_close=true, calc_on_every_tick=false, calc_on_order_fills=false,
+     fill_orders_on_standard_ohlc=true, max_labels_count=500, max_lines_count=500)
+
+grp = "Setup"
+t0    = input.time(timestamp("America/New_York", 2026, 1, 1, 0, 0), "Début (entrées)", group=grp)
+t1    = input.time(timestamp("America/New_York", 2099, 12, 31, 0, 0), "Fin (entrées)", group=grp)
+onS   = input.bool(true, "Shorts : pump d'ouverture puis rejet de la mèche haute", group=grp)
+onL   = input.bool(true, "Longs : dump d'ouverture puis rejet de la mèche basse", group=grp)
+xAtr  = input.float(1.0, "Pump / dump depuis 9h30 NY : minimum (× ATR 15 min)", group=grp, minval=0, step=0.1)
+yWick = input.float(40, "Mèche de rejet : minimum (% du range de la bougie)", group=grp, minval=0, maxval=100, step=5)
+mTk   = input.int(2, "Marge du stop au-delà de la mèche (ticks)", group=grp, minval=0)
+tp1R  = input.float(1.0, "TP1 (R), moitié de la position", group=grp, minval=0.25, step=0.25)
+tp2R  = input.float(2.0, "TP2 (R), le reste", group=grp, minval=0.25, step=0.25)
+qty   = input.int(2, "Contrats", group=grp, minval=2)
+maxJ  = input.int(1, "Trades par jour (maximum)", group=grp, minval=1)
+fees  = input.float(0, "Frais par contrat et par côté ($), pour le tableau", group=grp, minval=0, step=0.05)
+
+grpF = "Filtres (tout décoché = setup brut)"
+c1 = input.bool(false, "F1 Dashator 1 h et 4 h dans le sens (bougies HA terminées)", group=grpF)
+c2 = input.bool(false, "F2 Bougie HA 15 min dans le sens", group=grpF)
+c3 = input.bool(false, "F3 Près du pivot hebdo", group=grpF)
+k3 = input.float(1.0, "F3 distance maximum au pivot (× ATR 15 min)", group=grpF, minval=0, step=0.1)
+c4 = input.bool(false, "F4 Prix pas étiré dans le sens", group=grpF)
+z4 = input.float(1.0, "F4 étirement maximum à la MM20 (× ATR 15 min)", group=grpF, minval=0, step=0.1)
+
+grpA = "Affichage"
+dessin = input.bool(true, "Dessiner entrées, stop et objectifs", group=grpA)
+tbPos  = input.string("Top Right", "Tableau", group=grpA, options=["Top Right", "Bottom Right", "Top Left", "Bottom Left"])
+
+ny = "America/New_York"
+ok15 = timeframe.in_seconds() == 900
+TK = syminfo.mintick
+PV = syminfo.pointvalue
+
+// Vrais prix (même unité que le graphique : bougie close, pas de fuite)
+r_tick = ticker.new(syminfo.prefix, syminfo.ticker, syminfo.session, adjustment.none, backadjustment.inherit, settlement_as_close.inherit)
+[r_o, r_h, r_l, r_c] = request.security(r_tick, timeframe.period, [open, high, low, close])
+r_tr  = na(r_c[1]) ? r_h - r_l : math.max(r_h - r_l, math.abs(r_h - r_c[1]), math.abs(r_l - r_c[1]))
+r_atr = ta.rma(r_tr, 14)
+r_ma  = ta.sma(r_c, 20)
+
+// Heikin Ashi des vrais prix : 15 min (même unité), 1 h et 4 h (bougie terminée)
+ha_tick = ticker.heikinashi(r_tick)
+ha15 = request.security(ha_tick, timeframe.period, close - open)
+[h1b0, h1b1] = request.security(ha_tick, "60",  [close - open, (close - open)[1]], lookahead=barmerge.lookahead_on)
+[h4b0, h4b1] = request.security(ha_tick, "240", [close - open, (close - open)[1]], lookahead=barmerge.lookahead_on)
+d1 = time_close - time("60")  >= 3600000  ? h1b0 : h1b1
+d4 = time_close - time("240") >= 14400000 ? h4b0 : h4b1
+
+// Pivot hebdo classique de la semaine précédente (vrais prix)
+[pw_h, pw_l, pw_c] = request.security(r_tick, "W", [high[1], low[1], close[1]], lookahead=barmerge.lookahead_on)
+pw_p = (pw_h + pw_l + pw_c) / 3
+
+// Horloge NY
+f_min(int t) => hour(t, ny) * 60 + minute(t, ny)
+m_o = f_min(time)
+m_c = f_min(time_close)
+jour = dayofmonth(time, ny)
+nouveau = na(jour[1]) or jour != jour[1]
+f_txt(float p) => str.tostring(p, format.mintick)
+
+var float o930 = na
+var float hiS = na
+var float loS = na
+if nouveau
+    o930 := na
+    hiS := na
+    loS := na
+if ok15 and m_o == 9 * 60 + 30
+    o930 := r_o
+    hiS := r_h
+    loS := r_l
+else if not na(o930) and m_o > 9 * 60 + 30 and m_o < 16 * 60
+    hiS := math.max(hiS, r_h)
+    loS := math.min(loS, r_l)
+
+// Signal brut sur la bougie close
+fen = ok15 and not na(o930) and m_o >= 9 * 60 + 30 and m_c <= 12 * 60 and time >= t0 and time < t1
+rg  = r_h - r_l
+okB = fen and rg > 0 and r_atr > 0
+sigS = onS and okB and hiS - o930 >= xAtr * r_atr and r_h - math.max(r_o, r_c) >= yWick / 100 * rg and r_c < r_o
+sigL = onL and okB and o930 - loS >= xAtr * r_atr and math.min(r_o, r_c) - r_l >= yWick / 100 * rg and r_c > r_o
+sgn  = sigS ? -1 : sigL ? 1 : 0
+e_px = r_c
+e_st = sgn < 0 ? r_h + mTk * TK : r_l - mTk * TK
+e_R  = math.abs(e_px - e_st)
+e_t1 = e_px + sgn * tp1R * e_R
+e_t2 = e_px + sgn * tp2R * e_R
+// sortie au temps : bougie qui ferme à 16h00 NY ou plus tard, ou bougie hors séance
+tardif = m_c >= 16 * 60 or m_o < 9 * 60 + 30
+
+// Filtres
+f1L = d1 > 0 and d4 > 0
+f1S = d1 < 0 and d4 < 0
+f2L = ha15 > 0
+f2S = ha15 < 0
+f3  = math.abs(r_c - pw_p) < k3 * r_atr
+f4L = r_c - r_ma <= z4 * r_atr
+f4S = r_c - r_ma >= -z4 * r_atr
+// variantes : 0 brut, 1-4 un filtre seul, 5 filtres cochés (= testeur)
+f_ok(int v, int d) =>
+    o1 = d > 0 ? f1L : f1S
+    o2 = d > 0 ? f2L : f2S
+    o4 = d > 0 ? f4L : f4S
+    v == 0 ? true : v == 1 ? o1 : v == 2 ? o2 : v == 3 ? f3 : v == 4 ? o4 :
+         (not c1 or o1) and (not c2 or o2) and (not c3 or f3) and (not c4 or o4)
+
+q1 = int(math.floor(qty / 2))
+q2 = qty - q1
+f_val(float pts, int q) => q * (pts * PV - 2 * fees)
+
+// Simulation parallèle des 6 variantes (tableau)
+N = 6
+var array<int>   sv_pos  = array.new_int(N, 0)
+var array<float> sv_px   = array.new_float(N, na)
+var array<float> sv_st   = array.new_float(N, na)
+var array<float> sv_t1   = array.new_float(N, na)
+var array<float> sv_t2   = array.new_float(N, na)
+var array<bool>  sv_half = array.new_bool(N, false)
+var array<float> sv_acc  = array.new_float(N, 0.0)
+var array<int>   sv_nj   = array.new_int(N, 0)
+var array<int>   sv_n    = array.new_int(N, 0)
+var array<int>   sv_g    = array.new_int(N, 0)
+var array<float> sv_pnl  = array.new_float(N, 0.0)
+var array<float> sv_pic  = array.new_float(N, 0.0)
+var array<float> sv_cr   = array.new_float(N, 0.0)
+if nouveau
+    array.fill(sv_nj, 0)
+for v = 0 to N - 1
+    p = array.get(sv_pos, v)
+    if p != 0
+        px   = array.get(sv_px, v)
+        st   = array.get(sv_st, v)
+        tA   = array.get(sv_t1, v)
+        tB   = array.get(sv_t2, v)
+        half = array.get(sv_half, v)
+        acc  = array.get(sv_acc, v)
+        fini = false
+        stopT = (p > 0 and r_l <= st) or (p < 0 and r_h >= st)
+        if not half
+            if stopT
+                acc += f_val((st - px) * p, qty)
+                fini := true
+            else if (p > 0 and r_h >= tA) or (p < 0 and r_l <= tA)
+                acc += f_val((tA - px) * p, q1)
+                half := true
+                st := px
+                if (p > 0 and r_h >= tB) or (p < 0 and r_l <= tB)
+                    acc += f_val((tB - px) * p, q2)
+                    fini := true
+        else
+            if stopT
+                acc += f_val((st - px) * p, q2)
+                fini := true
+            else if (p > 0 and r_h >= tB) or (p < 0 and r_l <= tB)
+                acc += f_val((tB - px) * p, q2)
+                fini := true
+        if not fini and tardif
+            acc += f_val((r_c - px) * p, half ? q2 : qty)
+            fini := true
+        if fini
+            array.set(sv_pos, v, 0)
+            array.set(sv_n, v, array.get(sv_n, v) + 1)
+            array.set(sv_g, v, array.get(sv_g, v) + (acc > 0 ? 1 : 0))
+            tot = array.get(sv_pnl, v) + acc
+            array.set(sv_pnl, v, tot)
+            array.set(sv_pic, v, math.max(array.get(sv_pic, v), tot))
+            array.set(sv_cr, v, math.max(array.get(sv_cr, v), array.get(sv_pic, v) - tot))
+        else
+            array.set(sv_st, v, st)
+            array.set(sv_half, v, half)
+            array.set(sv_acc, v, acc)
+    if array.get(sv_pos, v) == 0 and sgn != 0 and array.get(sv_nj, v) < maxJ and f_ok(v, sgn)
+        array.set(sv_pos, v, sgn)
+        array.set(sv_px, v, e_px)
+        array.set(sv_st, v, e_st)
+        array.set(sv_t1, v, e_t1)
+        array.set(sv_t2, v, e_t2)
+        array.set(sv_half, v, false)
+        array.set(sv_acc, v, 0.0)
+        array.set(sv_nj, v, array.get(sv_nj, v) + 1)
+
+// Testeur : filtres cochés
+var int   nj = 0
+var float tpx = na
+var float tst = na
+var float tt1 = na
+var float tt2 = na
+var bool  tBE = false
+if nouveau
+    nj := 0
+pos = strategy.position_size
+// TP1 rempli : stop du reste à l'entrée
+if pos != 0 and math.abs(pos) < qty and not tBE
+    tBE := true
+    tst := tpx
+    strategy.exit("TP2", "J", qty=q2, stop=tpx, limit=tt2, comment_profit="TP2", comment_loss="BE")
+    alert("SETUP_J · TP1 touché à " + f_txt(tt1) + " · stop du reste à l'entrée " + f_txt(tpx), alert.freq_once_per_bar_close)
+// Sortie au temps (22h Paris)
+if pos != 0 and tardif
+    strategy.close_all(comment="16h NY")
+    alert("SETUP_J · SORTIE au marché (16h NY, 22h Paris)", alert.freq_once_per_bar_close)
+// Fin de trade (stop, BE ou TP2) : alerte
+// (la sortie de 16h a déjà son alerte)
+if pos == 0 and nz(pos[1]) != 0 and strategy.closedtrades > 0 and strategy.closedtrades.exit_comment(strategy.closedtrades - 1) != "16h NY"
+    ix = strategy.closedtrades - 1
+    alert("SETUP_J · SORTIE " + strategy.closedtrades.exit_comment(ix) + " à " + f_txt(strategy.closedtrades.exit_price(ix)),
+         alert.freq_once_per_bar_close)
+// Entrée
+if pos == 0 and sgn != 0 and nj < maxJ and f_ok(5, sgn)
+    nom = sgn > 0 ? "LONG" : "SHORT"
+    strategy.entry("J", sgn > 0 ? strategy.long : strategy.short, qty=qty, comment=nom)
+    strategy.exit("TP1", "J", qty=q1, stop=e_st, limit=e_t1, comment_profit="TP1", comment_loss="stop")
+    strategy.exit("TP2", "J", qty=q2, stop=e_st, limit=e_t2, comment_profit="TP2", comment_loss="stop")
+    nj += 1
+    tpx := e_px
+    tst := e_st
+    tt1 := e_t1
+    tt2 := e_t2
+    tBE := false
+    alert("SETUP_J · " + nom + " · entrée ≈ " + f_txt(e_px) + " · stop " + f_txt(e_st) + " · TP1 " + f_txt(e_t1) +
+         " · TP2 " + f_txt(e_t2) + " · sortie 22h Paris au plus tard", alert.freq_once_per_bar_close)
+    if dessin
+        label.new(bar_index, sgn > 0 ? r_l : r_h, nom + " ≈ " + f_txt(e_px) + "\nR " + f_txt(e_R),
+             style=sgn > 0 ? label.style_label_up : label.style_label_down,
+             color=sgn > 0 ? color.teal : color.orange, textcolor=color.white, size=size.small)
+
+enPos = strategy.position_size != 0
+plot(dessin and enPos ? tst : na, "Stop", color.red, 1, plot.style_linebr)
+plot(dessin and enPos and not tBE ? tt1 : na, "TP1", color.lime, 1, plot.style_linebr)
+plot(dessin and enPos ? tt2 : na, "TP2", color.green, 2, plot.style_linebr)
+
+// Tableau des variantes
+f_pos(string s) => s == "Top Right" ? position.top_right : s == "Bottom Right" ? position.bottom_right : s == "Top Left" ? position.top_left : position.bottom_left
+var table tb = table.new(f_pos(tbPos), 6, 9, bgcolor=color.new(color.black, 20), border_width=1)
+if barstate.islast
+    tc = color.white
+    sz = size.small
+    table.cell(tb, 0, 0, "SETUP_J depuis " + str.format_time(t0, "dd/MM/yyyy", ny) + " (historique chargé)", text_color=tc, text_size=sz)
+    table.merge_cells(tb, 0, 0, 5, 0)
+    hd = array.from("Variante", "Trades", "Gagnants", "P&L $", "Écart / brut", "Creux $")
+    for j = 0 to 5
+        table.cell(tb, j, 1, array.get(hd, j), text_color=color.silver, text_size=sz)
+    noms = array.from("Setup brut (aucun filtre)", "F1 Dashator 1 h + 4 h" + (c1 ? " ✓" : ""), "F2 HA 15 min" + (c2 ? " ✓" : ""),
+         "F3 pivot hebdo < " + str.tostring(k3) + " ATR" + (c3 ? " ✓" : ""), "F4 pas étiré (" + str.tostring(z4) + " ATR)" + (c4 ? " ✓" : ""),
+         "Filtres cochés (= testeur)")
+    p0 = array.get(sv_pnl, 0)
+    for v = 0 to N - 1
+        n  = array.get(sv_n, v)
+        g  = array.get(sv_g, v)
+        pl = array.get(sv_pnl, v)
+        r  = v + 2
+        table.cell(tb, 0, r, array.get(noms, v), text_color=tc, text_size=sz, text_halign=text.align_left)
+        table.cell(tb, 1, r, str.tostring(n), text_color=tc, text_size=sz)
+        table.cell(tb, 2, r, n > 0 ? str.tostring(g) + " (" + str.tostring(100.0 * g / n, "#") + " %)" : "—", text_color=tc, text_size=sz)
+        table.cell(tb, 3, r, str.tostring(pl, "#,##0"), text_color=pl >= 0 ? color.lime : color.red, text_size=sz)
+        table.cell(tb, 4, r, v == 0 ? "" : (pl - p0 >= 0 ? "+" : "") + str.tostring(pl - p0, "#,##0"), text_color=tc, text_size=sz)
+        table.cell(tb, 5, r, "−" + str.tostring(array.get(sv_cr, v), "#,##0"), text_color=color.orange, text_size=sz)
+    table.cell(tb, 0, 8, ok15 ? "Stop et objectif dans la même bougie : le tableau compte le stop" : "Graphique 15 min requis",
+         text_color=ok15 ? color.silver : color.red, text_size=size.tiny)
+    table.merge_cells(tb, 0, 8, 5, 8)
