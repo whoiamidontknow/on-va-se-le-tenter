@@ -21,6 +21,8 @@
 //   TP1 = 1 R pour la moitié (arrondie en dessous) [2 contrats : 1 + 1] ; TP2 = 2 R pour le reste
 //   [réglable] ; dès TP1 touché, stop du reste à l'entrée (BE), actif à partir de la bougie suivante.
 //   Sortie au marché au plus tard à la clôture de la bougie qui ferme à 16h00 NY (22h Paris).
+//   Séance courte (pas de bougie 15h45) : sortie à la clôture de la dernière bougie de la séance.
+//   TP1 et TP2 touchés dans la même bougie sans stop : les deux sont comptés.
 //   Une position à la fois ; au plus 1 trade par jour [réglable].
 //   Stop et objectif touchés dans la même bougie : le tableau compte le stop (prudent) ; le testeur
 //   TradingView suit son propre chemin dans la bougie, d'où de petits écarts possibles.
@@ -130,8 +132,9 @@ e_st = sgn < 0 ? r_h + mTk * TK : r_l - mTk * TK
 e_R  = math.abs(e_px - e_st)
 e_t1 = e_px + sgn * tp1R * e_R
 e_t2 = e_px + sgn * tp2R * e_R
-// sortie au temps : bougie qui ferme à 16h00 NY ou plus tard, ou bougie hors séance
-tardif = m_c >= 16 * 60 or m_o < 9 * 60 + 30
+// sortie au temps : bougie qui ferme à 16h00 NY ou plus tard, bougie hors séance, ou dernière bougie
+// de la séance (séance courte, ex. lendemain de Thanksgiving : sortie à la clôture de cette bougie)
+tardif = m_c >= 16 * 60 or m_o < 9 * 60 + 30 or session.islastbar_regular
 
 // Filtres
 f1L = d1 > 0 and d4 > 0
