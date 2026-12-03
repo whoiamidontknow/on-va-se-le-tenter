@@ -538,3 +538,31 @@ par mois contre 7,6 ; durée médiane 4,3 h contre 3,0 h ; 12 % de longs contre 
 précédente 38 % contre 2 % ; Dashator 4 h dans le sens 38 % contre 65 % ; bougie HA 15 min dans le sens 88 % contre 63 % ; près
 du pivot hebdo 25 % contre 6 % ; prix étiré dans le sens 25 % contre 45 % ; Dashator 1 h dans le sens, climax, volatilité :
 proches (62/61 %, 50/49 %, 88/86 %).
+
+## SETUP_J — setup manuel de Jeremy codé par TALOS (règle reçue de TALOS le 03/12/2026, préenregistrée telle quelle avant toute mesure)
+Idée née en 2026 : **test hors échantillon sur MES 15 min du 17/10/2023 au 31/12/2025** ; 2026 (→ 13/11) sert au contrôle croisé
+contre l'export du Pine SETUP_J et est rapporté à part. Relevé complet MES 15 min (fiable/15min), vrais prix, heures New York.
+**Règle (TALOS)** : O = ouverture de la bougie 9h30 NY ; HS / BS = plus haut / plus bas depuis 9h30 jusqu'à la bougie examinée
+incluse ; bougie examinée ouvrant à 9h30 ou après et fermant à 12h00 au plus tard. ATR = ATR 14 RMA des vrais prix (colonne
+atr du Relevé) à la clôture de la bougie de rejet. SHORT : HS − O ≥ 1,0 ATR, mèche haute (h − max(o, c)) ≥ 40 % du range,
+c < o ; LONG symétrique (O − BS ≥ 1,0 ATR, mèche basse ≥ 40 %, c > o). Entrée à la clôture de la bougie de rejet ; stop = haut
++ 2 ticks (short) / bas − 2 ticks (long) ; R = |entrée − stop|. 2 contrats : 1 à TP1 = 1 R, 1 à TP2 = 2 R ; après TP1, stop du
+reste à l'entrée à partir de la bougie suivante ; stop et objectif dans la même bougie = stop ; TP1 et TP2 dans la même bougie
+sans stop = les deux. Sortie au marché à la clôture de la bougie qui ferme à 16h00 NY. 1 trade par jour (le premier signal du
+jour pour la variante), une position à la fois. Gagnant = P&L total > 0. Bougie suivante ouvrant au-delà d'un niveau : rempli à
+l'ouverture.
+**Filtres** : F1 corps HA 1 h ET 4 h de la dernière bougie terminée > 0 long / < 0 short (k1, k4 du Relevé) ; F2 corps HA 15 min
+de la bougie de rejet dans le sens (bit ha_up) ; F3 |c − P| < 1,0 ATR, P = (H + B + C) / 3 de la semaine précédente en VRAIS prix
+(semaine CME : du dimanche 17h00 au vendredi 16h00 Chicago) ; F4 short si c − MM20 ≥ −1,0 ATR, long si c − MM20 ≤ +1,0 ATR
+(MM20 = SMA 20 des clôtures 15 min). F5 (56 dans l'heure) non codé dans le Pine : non testé.
+**Deux comptes** : « Pine » (frais 0, remplissages aux prix exacts, pour le contrôle croisé) et « réaliste » (1,25 $ par contrat et
+par côté, entrée et sorties au marché / stop avec 1 tick de glissement défavorable, objectifs au prix limite) : les critères se
+lisent sur le réaliste. 5 $ / point.
+**Tests (5)** : setup brut, F1, F2, F3, F4 chacun seul ; « tous les filtres F1-F4 » rapporté pour information. Seuil 0,05 / 5 = 0,01.
+**Hasard (2 000 tirages)** : autant de trades que la variante sur la période, jours tirés parmi les jours de bourse, heure
+d'entrée tirée dans la distribution des heures d'entrée de la variante, stop = haut + 2 ticks / bas − 2 ticks de la bougie tirée,
+mêmes sorties ; sens A = au hasard (même part de shorts), sens B = contre le mouvement d'ouverture à cette bougie (short si
+HS − O ≥ O − BS). p = (tirages ≥ obs + 1) / (N + 1).
+**Candidat** si, sur 17/10/2023 → 31/12/2025 en compte réaliste : P&L > 0, P&L > 0 en 2024 ET en 2025, p_A et p_B < 0,01.
+Puis vérificateur indépendant. **Contrôle croisé 2026** : jours, sens et prix d'entrée identiques à l'export Pine pour ≥ 95 % des trades.
+**Rendu** : par variante et par année (2023 partiel, 2024, 2025, et 2026 à part) : trades, gagnants, perdants, P&L, pire creux.
