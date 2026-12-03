@@ -147,6 +147,7 @@ def main():
     for nom in VARIANTES + [INFO]:
         Tr = trades(B, S, nom, False)
         Tp = trades(B, S, nom, True)
+        Tr, Tp = Tr[Tr.jour >= DEB], Tp[Tp.jour >= DEB]
         an = Tr.jour.dt.year
         res = {"oos": ligne(Tr[Tr.jour < FIN_OOS]), "2026": ligne(Tr[Tr.jour >= FIN_OOS])}
         for y in (2023, 2024, 2025):
@@ -187,7 +188,7 @@ def ecrire_trades():
     for nom in VARIANTES + [INFO]:
         T = trades(B, S, nom, True)
         T["variante"] = nom
-        T["entree_ny"] = B.ny.values[T.i]
+        T["entree_ny"] = B.ny.values[T.i] + pd.Timedelta(minutes=15)      # clôture de la bougie de rejet
         out.append(T.drop(columns=["i", "mn"]))
     pd.concat(out).to_csv(os.path.join(ICI, "setup_j_trades.csv"), index=False)
 
