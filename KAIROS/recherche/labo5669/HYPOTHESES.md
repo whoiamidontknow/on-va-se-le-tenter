@@ -528,3 +528,13 @@ taux ET de l'écart de P&L moyen par position sur H1 et sur H2, au moins 5 posit
 p < 0,0042. Échantillon petit (environ 130 lignes) : seul un effet très fort peut passer ; un échec ne prouve pas l'absence d'effet.
 **Descriptif à part (pas un test)** : fréquence de chaque caractéristique en mars-avril contre mai-13/11, positions par mois,
 durée médiane des positions.
+**Résultat JOURNAL (03/12, fiable/journal.py, journal_resultats.csv : agrégats seulement).** 125 lignes US500 / US100 du
+05/01 au 13/11 → 70 positions (H1 43 : 27 gagnantes, +1 280 $ ; H2 27 : 10 gagnantes, −688 $) ; aucune entrée pendant une pause
+de séance. **Aucun candidat (0 sur 12).** Plus petit p : PIV (close à moins d'1 ATR du pivot hebdo) 0,025, mais seulement 4 et
+3 positions concernées (minimum 5 non atteint) ; S56 non testable sur H2 (aucune position). Aucune autre caractéristique ne
+garde le même sens d'une moitié à l'autre avec un p sous 0,48. Échantillon très petit.
+Descriptif mars-avril (8 positions, 7 gagnantes, +1 339 $) contre mai-13/11 (49 positions, 23 gagnantes, −605 $) : 4,0 positions
+par mois contre 7,6 ; durée médiane 4,3 h contre 3,0 h ; 12 % de longs contre 57 % ; décision du 56 dans le sens dans l'heure
+précédente 38 % contre 2 % ; Dashator 4 h dans le sens 38 % contre 65 % ; bougie HA 15 min dans le sens 88 % contre 63 % ; près
+du pivot hebdo 25 % contre 6 % ; prix étiré dans le sens 25 % contre 45 % ; Dashator 1 h dans le sens, climax, volatilité :
+proches (62/61 %, 50/49 %, 88/86 %).
