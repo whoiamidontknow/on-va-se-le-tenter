@@ -615,3 +615,19 @@ sans contrainte de non-chevauchement). p = (tirages ≥ P&L observé + 1) / 2 00
 **Total : 5 tests, seuil 0,05 / 5 = 0,01** ; essais cumulés 1 079 → 1 084. Tout candidat passe à un vérificateur indépendant
 (réécriture à partir de ce texte seul) avant toute annonce. Hors champ : trendlines au 3e rebond (pas de décompte des rebonds),
 entrées 2 min (pas de données 2 min).
+**Résultat DET-J / PIV-L (04/12, fiable/det_piv.py, det_piv_resultats.csv : agrégats seulement). Aucun candidat (0 sur 5).**
+DET-J : 127 positions US500 / US100 rejouables (2024-03 → 13/11/2026), 74 avec un stop Detector utilisable (53 sans zone du bon
+côté ou hors 0,3-4 ATR). Distance médiane : stop réel 26,5 pts (3,2 ATR 15 min), Detector 21,4 pts (2,1 ATR). Sur les 74, en R
+(100 $ de risque par position) : stop réel +8,7 R (+867 $), stop Detector −1,6 R (−160 $), distance fixe médiane +7,1 R. Par
+période, réel / Detector : avant 08/2025 (18) −2,5 / −15,5 ; 08-12/2025 (14) −0,3 / −1,7 ; jan-avr 2026 (11) +2,9 / +2,5 ;
+mai-13/11/2026 (31) +8,7 / +13,1. Detector meilleur dans 1 période sur 4 ; permutations des distances : médiane −6,7 R, p 0,19.
+Stop réel sur les 127 positions : +3,3 R. US500 (57) réel +13,2 / Detector +1,1 ; US100 (17) réel −4,5 / Detector −2,7.
+PIV-L (réaliste, 2 contrats) : MES H1 59 trades −2 488 $, H2 79 trades −2 029 $ (p 0,78) ; MNQ H1 65 trades −4 254 $, H2 56
+trades −1 940 $ (p 0,72). PIV-L-S (16h30-18h) : MES H1 10 trades −1 266 $, H2 10 trades −720 $ (p 0,79) ; MNQ H1 9 trades
+−233 $, H2 15 trades −2 038 $ (p 0,88). Pivot annuel : 0 signal sur H2 (pA exporté seulement à partir de 2025 et jamais touché
+par le dessus avec rejet et stop utilisable sur H2), 3 / 6 sur H1.
+**Vérificateur indépendant** (agent réécrivant à partir de ce texte seul) : même verdict sur les 5 tests (0 candidat). DET-J
+retrouvé (74 positions ; R réel +9,0, Detector −1,6, p 0,21). Comptes PIV-L d'abord plus élevés chez lui : son script ne
+bloquait pas la position ouverte (indice de sortie mal lu) ; corrigé, H1 identique au trade et au dollar près dès qu'un signal
+est permis sur la bougie de sortie (lecture du vérificateur ; la mienne exige la bougie suivante), H2 à 1 trade près
+(découpage par moitié). Aucune lecture ne rend un test positif sur les deux moitiés.
