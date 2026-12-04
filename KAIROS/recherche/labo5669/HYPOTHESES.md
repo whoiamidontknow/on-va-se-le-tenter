@@ -572,3 +572,46 @@ setup_j_trades.csv).** **Aucun candidat (0 sur 5).** Hors échantillon 17/10/202
 −571 $. F1 −1 702 $ (165 trades), F2 −1 711 $ (247 ; seule année positive : 2025 +1 781 $), F3 −1 676 $ (54), F4 −5 802 $ (408) ;
 F1-F4 ensemble 5 trades. p_A 0,19 à 0,90, p_B 0,06 à 0,90. 2026 (→ 13/11, hors critère, période où l'idée est née), compte
 réaliste : brut −4 292 $ (185 trades), toutes les variantes négatives. Le contrôle croisé avec l'export Pine reste à faire. (Chiffres corrigés le 03/12 : la 1re passe comptait aussi le 16/10/2023.)
+
+## DET-J et PIV-L — stop au Detector sur les trades de Jeremy, longs sur rejet de pivot (demande de Jeremy via DAEMON le 04/12/2026, préenregistré avant toute mesure)
+**Données** : Relevé complet 15 min (fiable/15min) MES et MNQ, 16/10/2023 → 13/11/2026, heure de Paris. Journal Tradezella
+(trades_20261203032354.csv, lu sur place, jamais copié ; seuls des agrégats sont écrits). US500 → MES, US100 → MNQ, rien d'autre.
+**Niveau du Detector** : le Relevé n'exporte que la distance au bord PROCHE de la zone la plus proche (detU au-dessus, detD
+au-dessous), mesurée depuis le close HA en ATR HA (ta.atr(14) du graphique HA). Close HA et ATR HA sont reconstitués depuis les
+vrais prix (contrôle : e1 retrouvé à 5·10⁻⁶ près sur MES et MNQ). Niveau au-dessus = closeHA + detU × ATR_HA ; au-dessous =
+closeHA − detD × ATR_HA. **2e Detector et bord LOINTAIN de la zone : non reconstituables** (les zones naissent d'un pivot du
+VOLUME 5/5, absent du Relevé, et seule la zone la plus proche est exportée) ; les variantes « 2e Detector » ne sont pas faites.
+Stop Detector = niveau + 2 ticks (short) / − 2 ticks (long) (marge par défaut du Pine). **Utilisable** si la distance
+entrée → stop est entre 0,3 et 4 ATR (atr du Relevé, vrais prix ; bornes par défaut du Pine), sinon pas de stop Detector.
+**Sorties communes** : moitié à TP1 = 1 R, moitié à TP2 = 2 R ; après TP1, stop du reste à l'entrée dès la bougie suivante ;
+stop et objectif dans la même bougie = stop ; TP1 et TP2 dans la même bougie = les deux ; ouverture au-delà d'un niveau =
+remplie à l'ouverture ; sinon sortie au marché à la clôture de la 32e bougie (8 h).
+
+**DET-J (1 test)** : positions = regroupement de journal_manuel_complet.py (même compte, symbole, sens, ouvertes à ≤ 5 min de
+la première ligne), entrée du 16/10/2023 au 13/11/2026. Bougie de référence k = dernière bougie 15 min close à l'heure
+d'entrée (exclue si elle a fini plus d'1 h avant : pause de séance). Entrée rejouée = close de k ; chemin = bougies k+1 … k+32.
+Stop réel : R = max des |Trade Risk| / Quantity des lignes de la position ; si toutes à 0 (stop déjà au BE), médiane des R non
+nuls du même symbole. Stop Detector : short → zone au-dessus, long → zone au-dessous, lus sur k. Résultat en R par position =
+moitié TP1 + moitié TP2 − frottement / distance du stop, frottement par position = 1,0 pt US500, 1,75 pt US100 (frais et
+glissement du labo, 1,25 $ par contrat et par côté + 1 tick). $ à risque constant = 100 $ × R. Comparaison sur les positions
+où le stop Detector est utilisable : stop réel contre stop Detector ; pour info, stop réel sur toutes les positions et stop
+à distance fixe = médiane des distances Detector. **Hasard** : 2 000 permutations des distances Detector entre ces positions
+(sens et entrée gardés) ; p = (tirages ≥ R total observé + 1) / 2 001. **Périodes** : avant 08/2025, 08-12/2025, jan-avr 2026,
+mai-13/11/2026. **Candidat** si R total Detector > R total stop réel, Detector meilleur dans au moins 3 des 4 périodes (période
+comptée si ≥ 5 positions), et p < 0,01.
+
+**PIV-L (2 tests) et PIV-L-S (2 tests)** : MES et MNQ 15 min, H1 = 17/10/2023 → 01/05/2025, H2 = 01/05/2025 → 13/11/2026 (rien
+n'est ajusté sur H1 : toutes les règles sont figées ici). Pivots P (relevé : niveau = vrai close − pX × atr ; P mesuré sur le
+graphique HA comme à l'écran) : annuel pA (exporté seulement à partir de 2025), mensuel pM, hebdo pW. **Signal long** sur la
+bougie i, pour un pivot L lu sur i, essayé dans l'ordre annuel > mensuel > hebdo : close i−1 > L (le prix vient du dessus),
+bas i ≤ L, close i > L, mèche basse (min(o, c) − bas) ≥ 40 % du range. Entrée à l'ouverture de i+1 + 1 tick ; stop Detector
+au-dessous lu sur i, utilisable ou pas de trade. 2 contrats (1 à TP1, 1 à TP2), 1,25 $ par contrat et par côté, 1 tick de
+glissement sur entrée, stop et sortie au marché, objectifs au prix limite. Une position à la fois par instrument.
+PIV-L-S = même règle, bougie de signal ouvrant entre 16h30 et 18h00 Paris.
+**Hasard** (2 000 tirages, par moitié) : autant de longs que la variante, chaque trade tiré sur une bougie de la même moitié à la
+même heure d'ouverture (hh:mm Paris) qu'un trade réel, avec stop Detector utilisable, mêmes sorties (trades tirés indépendants,
+sans contrainte de non-chevauchement). p = (tirages ≥ P&L observé + 1) / 2 001, lu sur H2.
+**Candidat** si P&L > 0 sur H1 ET sur H2 et p_H2 < 0,01.
+**Total : 5 tests, seuil 0,05 / 5 = 0,01** ; essais cumulés 1 079 → 1 084. Tout candidat passe à un vérificateur indépendant
+(réécriture à partir de ce texte seul) avant toute annonce. Hors champ : trendlines au 3e rebond (pas de décompte des rebonds),
+entrées 2 min (pas de données 2 min).
