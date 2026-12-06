@@ -72,3 +72,6 @@ Scellé 2025-26 ouvert par décision de Jeremy. Tables apprises sur la 1re moiti
 - Contrôle au hasard du 5 min MNQ (fiable/hasard5.py, 1 000 tirages A / B / L par moitié) : seuil 70 %, 1re moitié
   p_A 0,083, p_B 0,155, p_L 0,073 ; 2de moitié 0,010 à 0,013. Seuil 75 % : 1re 0,08 / 0,16 / 0,09, 2de 0,004 à 0,009.
   Seuil 0 : 0,08 à 0,24. Aucun p sous 0,05/80 : candidat invalidé, ne bat pas B ni L dans la 1re moitié.
+
+## 06/12/2026 — F15 sur un mois (fiable/f15_mois.py, hors protocole)
+Exports reçus : Relevé complet 2/5/15 min du 05/11 au 04/12 seulement (historique profond non pris) → fiable/mois-2026-11. Simulation 2 min = alertes (44/45 MNQ, 41/41 MES). 2 min, un mois : MNQ sans filtre −2 400 $, F15k −1 584 $, F15b −299 $ ; MES −222 / +228 / +25. Contre retrait au hasard : p 0,14 à 0,78, rien de significatif. Les 4 shorts MNQ 5 min du graphique (03-04/12) n'existent qu'en lecture o (fuite) : jamais en lecture b, donc jamais en alerte, filtre ou pas. Test F15 2 min sur 3 ans toujours en attente des exports avec historique profond.
