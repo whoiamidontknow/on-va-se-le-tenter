@@ -40,7 +40,7 @@ for ins in ("MNQ","MES"):
     L,S=B.gob_L.values==1,B.gob_S.values==1; idx0=np.flatnonzero(L|S); s0=np.where(L[idx0],1,-1)
     for nom,c in (("F15k",X.k_corps.values),("F15b",X.b_corps.values)):
         g=np.where(s0>0,c[idx0]>0,c[idx0]<=0); r=np.sum(sequence(I,idx0[g],s0[g])[2])*2
-        T=[]
+        k=int(g.sum()); T=[]
         for _ in range(2000):
             sel=np.sort(rng.choice(len(idx0),k,replace=False)); T.append(np.sum(sequence(I,idx0[sel],s0[sel])[2])*2)
         T=np.array(T); print(ins,nom,f"P&L {r:+.0f} $ | décisions gardées {k}/{len(idx0)} | retrait au hasard : médiane {np.median(T):+.0f} $, p = {(np.sum(T>=r)+1)/2001:.3f}")
