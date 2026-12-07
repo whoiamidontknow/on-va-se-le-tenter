@@ -49,3 +49,7 @@ print(g.groupby("per").run.agg(n="count", total="sum", mediane="median", positif
 print("sans les 3 meilleurs par période :", {k: round(v.sort_values().iloc[:-3].sum()) for k, v in g.groupby("per").run})
 print(g.groupby([g.per, g.heure], observed=True).run.agg(n="count", total="sum", positifs=lambda s: (s > 5).sum()).round(0).to_string())
 print("\n== par mois"); print(r.groupby("mois").apply(lambda L: pd.Series(dict(n=len(L), total=round(L.pnl.sum()), runner=round(L.run.dropna().sum())))).T.to_string())
+print("\n== par jour de la semaine (entrée)")
+r["jour"] = r.t.dt.dayofweek.map(dict(enumerate(["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"])))
+print(r.groupby("jour").apply(st).to_string())
+print(r.groupby(["per", "jour"]).apply(st)[["positions", "gagnants", "total"]].to_string())
