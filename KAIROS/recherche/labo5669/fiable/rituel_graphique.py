@@ -98,7 +98,7 @@ def cellule(x):
     return f"{g}/{g + p} {g / (g + p):4.0%} {x.pnl.sum():+6.0f}$" if g + p else "—"
 
 
-lignes = [("tous", T)] + [(f"{i} {u}", x) for (i, u), x in T.groupby(["ins", "u"])]
+lignes = [("tous", T)] + [(f"{u} seul", T[T.u == u]) for u in ("15m", "2m", "5m")] + [(f"{i} {u}", x) for (i, u), x in T.groupby(["ins", "u"])]
 print(f"{'':10}" + "".join(f"{JOURS[j]:>20}" for j in sorted(T.jour.unique())))
 for nom, x in lignes:
     print(f"{nom:10}" + "".join(f"{cellule(x[x.jour == j]):>20}" for j in sorted(T.jour.unique())))
