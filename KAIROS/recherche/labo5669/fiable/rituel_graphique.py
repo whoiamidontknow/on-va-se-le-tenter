@@ -87,3 +87,19 @@ for (ins, u), x in T.groupby(["ins", "u"]):
     sans_alerte = [v for v in gr if v[2] not in vus]
     alerte_sans_graph = x[x.g.isna()]
     print(f"{ins} {u:>3} | alertes {len(x):>3} dont absentes du graphique {len(alerte_sans_graph):>2} | trades graphique {len(gr):>3} dont sans alerte {len(sans_alerte):>2}")
+
+print("\n== Par jour de la semaine (heure de Paris de l'entrée), flux classique")
+JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+T["jour"] = T.tp.dt.dayofweek
+
+
+def cellule(x):
+    g, p = int(x.G.sum()), int(x.P.sum())
+    return f"{g}/{g + p} {g / (g + p):4.0%} {x.pnl.sum():+6.0f}$" if g + p else "—"
+
+
+lignes = [("tous", T)] + [(f"{i} {u}", x) for (i, u), x in T.groupby(["ins", "u"])]
+print(f"{'':10}" + "".join(f"{JOURS[j]:>20}" for j in sorted(T.jour.unique())))
+for nom, x in lignes:
+    print(f"{nom:10}" + "".join(f"{cellule(x[x.jour == j]):>20}" for j in sorted(T.jour.unique())))
+print("(gagnants / trades avec résultat, taux, P&L connu à 2 micros)")
