@@ -775,11 +775,12 @@ while array.size(des) > ds_n
     line.delete(v.lE)
 f_texte(string t, bool haut) =>
     label.new(bar_index, na, t, yloc=haut ? yloc.abovebar : yloc.belowbar, style=haut ? label.style_label_down : label.style_label_up, color=color.new(color.white, 100), textcolor=color.black, size=size.normal)
+// (caractère invisible U+2800 : Pine ne connaît pas \\u)
 // ligne vide côté bougie quand une flèche est dessinée : le texte ne la couvre pas
 if txH != ""
-    array.push(lab, f_texte(txH + (ds_fle and (fl_S or fp_S) ? "\n\u00A0" : ""), true))
+    array.push(lab, f_texte(txH + (ds_fle and (fl_S or fp_S) ? "\n⠀" : ""), true))
 if txB != ""
-    array.push(lab, f_texte((ds_fle and (fl_L or fp_L) ? "\u00A0\n" : "") + txB, false))
+    array.push(lab, f_texte((ds_fle and (fl_L or fp_L) ? "⠀\n" : "") + txB, false))
 if array.size(des) >= ds_n and array.size(lab) > 0
     vx = array.first(des).bar
     while array.size(lab) > 0 and label.get_x(array.first(lab)) < vx
