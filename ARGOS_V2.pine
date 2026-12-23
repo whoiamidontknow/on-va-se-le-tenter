@@ -18,11 +18,12 @@
 //    Stop et objectif dans la même bougie : ordre supposé par TradingView (extrême le plus proche de l'ouverture).
 // 5. DESSINS : à partir de la bougie d'ENTRÉE. Normal = à prendre (GODLIKE du flux principal, lecture D).
 //    Pâle = les autres. Pointillé + « graphique seulement » = vu par la lecture H, pas par le direct.
+//    Trades du testeur : textes natifs de TradingView, résultat en $ écrit dans la boîte.
 // 6. TABLEAU PRINCIPAL : celui d'ARGOS V1, lecture D, GODLIKE du flux principal, jour et nuit.
 //    TABLEAU RÉSULTATS : moteur interne, trades terminés, pour 1 micro, frais compris.
 // 7. FÉRIÉS : liste écrite à la main dans les réglages, à revoir chaque année sur le site du CME.
 // ══════════════════════════════════════════════════════════════
-strategy("A.R.G.O.S V2", shorttitle="ARGOS V2", overlay=true,
+strategy("A.R.G.O.S V2", shorttitle="ARGOS V2", overlay=true, behind_chart=false,
      initial_capital=25000, currency=currency.USD,
      default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=0,
      commission_type=strategy.commission.cash_per_contract, commission_value=1.25,
@@ -63,13 +64,14 @@ k_vert = input.color(#1F4D3A, "ENTRE et créneau principal", group=grp_st)
 k_bord = input.color(#6B1F2B, "LAISSE et alertes", group=grp_st)
 k_oran = input.color(#A8672F, "Créneau testing", group=grp_st)
 k_gris = input.color(#3A4356, "Hors créneau", group=grp_st)
-ds_txt = input.string("Tous", "Textes des trades", group=grp_ds, options=["Tous", "Sauf ceux du testeur", "Aucun"], tooltip="« Sauf ceux du testeur » évite les doublons si les marques natives de TradingView s'affichent.")
-ds_aut = input.bool(true, "Afficher aussi les autres trades", group=grp_ds, tooltip="En plus pâle : 56 seul et, en 2 min, F15 k et classique.")
+ds_txt = input.string("Sauf ceux du testeur", "Textes des trades", group=grp_ds, options=["Tous", "Sauf ceux du testeur", "Aucun"], tooltip="TradingView marque déjà les trades du testeur quand ARGOS est la stratégie sélectionnée. Si une autre stratégie est sélectionnée, choisis « Tous ».")
+ds_aut = input.bool(true, "Afficher aussi les autres trades", group=grp_ds, tooltip="En plus pâle : 56 seul et, en 2 min, F15 k et classique. Les trades « graphique seulement » ont leur propre réglage.")
 ds_nui = input.bool(false, "2 min : montrer et compter la nuit", group=grp_ds, tooltip="Décoché : signaux de 9h à 22h seulement (dessins, résultats, testeur). Le moteur tourne quand même la nuit.")
+ds_gs  = input.bool(true, "Afficher les trades « graphique seulement »", group=grp_ds, tooltip="Pâles et en pointillé : la 5669 les montre dans son historique, les alertes ne les donnaient pas.")
 
 grp_te = "Testeur"
 te_str = input.string("Auto", "Stratégie comptée", group=grp_te, options=["Auto", "56 seul", "Tout le 56", "F15 k GODLIKE", "Classique GODLIKE"], tooltip="Auto = F15 b GODLIKE en 2 min, 5669 GODLIKE en 15 et 5 min. « 56 seul » et « Tout le 56 » portent sur ce même flux. F15 k n'existe qu'en 2 min.")
-te_lec = input.string("Comme la 5669", "Historique du testeur", group=grp_te, options=["Comme la 5669", "Comme les alertes"], tooltip="Comme la 5669 : bougies 1 h / 4 h finales, inconnues au moment du signal. Comme les alertes : ce que le direct voyait.")
+te_lec = input.string("Comme les alertes", "Historique du testeur", group=grp_te, options=["Comme les alertes", "Comme la 5669"], tooltip="Comme la 5669 : bougies 1 h / 4 h finales, inconnues au moment du signal. Comme les alertes : ce que le direct voyait.")
 
 grp_rs = "Tableau Résultats"
 rs_tab = input.bool(true, "Afficher les résultats", group=grp_rs)
@@ -713,6 +715,12 @@ if array.size(ouv) > 0
                     txH := f_ligne(txH, nm)
                 else
                     txB := f_ligne(txB, nm)
+            // trade du testeur sans texte redessiné : le résultat va DANS la boîte, loin des marques natives
+            if t.dessin and t.test and ds_txt == "Sauf ceux du testeur"
+                bx = x1 >= 0 ? t.bT : t.bR
+                box.set_text(bx, f_sg(x1 * st_q) + " $")
+                box.set_text_color(bx, color.black)
+                box.set_text_size(bx, size.normal)
             array.remove(ouv, i)
         else if barstate.isconfirmed
             t.sor := fin_apres ? "Fin de séance" : bar_index - t.bar + 1 >= x_tBar ? "Temps" : ""
@@ -751,7 +759,7 @@ if ok_g and barstate.isconfirmed and (co_L or co_S)
             t.net    := array.get(t.pris, m_prin) and t.gD
             t.grSeul := not dD
             t.nom    := (g ? "GODLIKE" : "56 seul") + (not tf_2 or (dD ? dB : hB) ? "" : (dD ? dK : array.get(t.pris, 4)) ? " F15 k" : okB ? " déjà en trade" : " sans F15 b")
-            t.dessin := t.vu and (t.net or (ds_aut and (dD or te_h)))
+            t.dessin := t.vu and (t.net or (dD ? ds_aut : ds_gs))
             array.push(ouv, t)
             if t.vu and na(rs_t0)
                 rs_t0 := time_close
@@ -937,23 +945,26 @@ f_rl(int l, string nom, int k) =>
         f_r(c + 1, l, v, k_txt)
 if barstate.isfirst and rs_tab
     table.merge_cells(tr, 0, 0, n_col, 0)
+    table.merge_cells(tr, 0, 4, n_col, 4)
 if rs_tab and ok_g and (barstate.islastconfirmedhistory or (barstate.isrealtime and barstate.isconfirmed))
     nf = te_fl == 0 ? "F15 b" : te_fl == 1 ? "F15 k" : tf_2 ? "Classique" : "5669"
     ne = te_str == "Tout le 56" ? "tout le 56" : te_str == "56 seul" ? "56 seul" : "GODLIKE"
-    f_r(0, 0, "Testeur : " + nf + " " + ne + " · " + (te_h ? "Graphique 5669" : "Comme les alertes") + (na(rs_t0) ? "" : " · depuis le " + str.format_time(rs_t0, "dd/MM/yyyy", "Europe/Paris")), k_txt)
+    f_r(0, 0, "RÉSULTATS · stratégie comptée : " + nf + " " + ne + ", " + (te_h ? "graphique 5669" : "comme les alertes") + (na(rs_t0) ? "" : " · depuis le " + str.format_time(rs_t0, "dd/MM/yyyy", "Europe/Paris")), k_txt)
     f_r(0, 1, "Pour 1 micro, frais compris", k_or)
     f_r(1, 1, "Total", k_or)
     f_r(2, 1, "15h30-22h", k_or)
     f_r(3, 1, "9h-15h30", k_or)
     if n_col == 4
         f_r(4, 1, "Nuit", k_or)
-    int l = 2
-    b0 = te_h ? 24 : 0
-    for f = (tf_2 ? 0 : 2) to 2
-        nm = f == 0 ? "F15 b" : f == 1 ? "F15 k" : tf_2 ? "Classique" : "5669"
-        f_rl(l, nm + " · GODLIKE", b0 + f * 8)
-        f_rl(l + 1, nm + " · 56 seul", b0 + f * 8 + 4)
-        l += 2
     np = tf_2 ? "F15 b GODLIKE" : "5669 GODLIKE"
-    f_rl(l, np + "\nGraphique 5669", (m_prin + 3) * 8)
-    f_rl(l + 1, np + "\nComme les alertes", m_prin * 8)
+    f_rl(2, np + "\nComme les alertes", m_prin * 8)
+    f_rl(3, np + "\nGraphique 5669", (m_prin + 3) * 8)
+    f_r(0, 4, "Les autres, comme les alertes", k_or)
+    if tf_2
+        f_rl(5, "F15 b · 56 seul", 4)
+        f_rl(6, "F15 k · GODLIKE", 8)
+        f_rl(7, "F15 k · 56 seul", 12)
+        f_rl(8, "Classique · GODLIKE", 16)
+        f_rl(9, "Classique · 56 seul", 20)
+    else
+        f_rl(5, "5669 · 56 seul", 20)
