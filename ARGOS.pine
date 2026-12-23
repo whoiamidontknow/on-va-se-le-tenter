@@ -14,7 +14,10 @@
 //    CLÔTURE de la bougie. Bougies 1 h / 4 h / 15 min EN COURS reconstituées : aucune donnée future.
 //    FIABLE lit dans l'historique leur valeur finale : son graphique rechargé peut donc différer d'ARGOS,
 //    qui suit ce que les alertes voyaient.
-// 2. SANS TRADE : créneau, contexte, ce qui manque. PROVISOIRE jusqu'à la clôture de la bougie.
+// 2. SANS TRADE : PROVISOIRE jusqu'à la clôture de la bougie.
+//    En 2 min : créneau, contexte, ce qui manque.
+//    En 15 min : contexte LONG et SHORT, PROCHE ou LOIN, avec une raison. PROCHE = il ne manque que le
+//    déclencheur, ou 1 h et 4 h seraient GODLIKE à moins d'un ATR 15 min. Une distance, pas une chance de signal.
 // 3. AU SIGNAL : ENTRE si RR au vrai prix ≥ minimum ET signal et heure actuelle dans un créneau autorisé ;
 //    sinon LAISSE, avec la raison. Micros = partie entière de risque / risque d'un micro au prix actuel,
 //    hors frais et glissement. Si un micro dépasse le risque réglé : « 1 micro = X $ », sans rien bloquer.
@@ -693,6 +696,51 @@ f_manque(int d) =>
         s := f_aj(s, "trade simulé en cours")
     s == "" ? "rien, si la bougie ferme ainsi" : s
 
+// Graphique 15 min seulement : ATR 15 min aux vrais prix de la dernière bougie FERMÉE (fixe pendant la bougie)
+r_atr15 = r_atr[1]
+// CONTEXTE d'un sens (d = 1 LONG, -1 SHORT) : [proche, raison]. L'état et la raison sortent du même calcul.
+// x = distance au prix où 1 h ET 4 h sont GODLIKE (le plus exigeant des deux, 0 = déjà bon). Les autres
+// conditions sont jugées à ce prix-là. Approché : valable pour les bougies 1 h / 4 h en cours.
+// avant = état précédent : on devient PROCHE sous 1 ATR 15 min, on le reste jusqu'à 1,15 (anti-clignotement).
+f_contexte(int d, bool avant) =>
+    lg  = d > 0
+    x1  = f_pts(d, fi1b, fi1t, x1h, x1l)
+    x4  = f_pts(d, fi4b, fi4t, x4h, x4l)
+    x   = math.max(x1, x4)
+    lim = r_atr15 * (avant ? 1.15 : 1.0)
+    px  = r_c + d * x
+    // écart EMA50 si la bougie 15 min fermait à px, sur le close Heikin Ashi comme la décision (jr_e) :
+    // 1/4 de point par point, 1/2 au-delà de l'extrême de la bougie ; l'EMA50 suit de 2/51. À x = 0 : jr_e.
+    place = lg ? r_h - r_c : r_c - r_l
+    dHa = d * (x + math.max(x - place, 0)) / 4
+    ec  = x > 0 ? math.round((close + dHa - ema_m1 - dHa * 2 / 51) / sg_atr * 10) / 10 : jr_e
+    bool   pr = false
+    string s  = ""
+    if not commun_ok
+        s := "hors horaires"
+    else if not libre
+        s := "trade simulé en cours"
+    else if na(x1) or na(x4) or na(lim) or na(ec)
+        s := "données manquantes"
+    else if x >= lim
+        // ne nomme que les unités trop loin : « contre » = corps dans l'autre sens, sinon corps trop petit
+        l1 = x1 >= lim
+        l4 = x4 >= lim
+        c1 = l1 and d * fi1b < 0
+        c4 = l4 and d * fi4b < 0
+        s := c1 and c4 ? "1 h et 4 h contre" : c4 ? "4 h contre" : c1 ? "1 h contre" : l1 and l4 ? "1 h et 4 h trop faibles" : l4 ? "4 h trop faible" : "1 h trop faible"
+    else if d * ec > f_eMax
+        s := x > 0 ? "serait trop loin de l'EMA 50" : "prix trop loin de l'EMA 50"
+    else if lg ? sig_short : sig_long
+        s := "signal inverse présent"
+    else
+        pr := true
+        s  := x > 0 ? "contexte bon " + (lg ? "au-dessus de " : "en dessous de ") + str.tostring(px, format.mintick) : (lg ? sig_long : sig_short) ? "déclencheur présent, attend la clôture" : "attend le déclencheur"
+    [pr, s]
+// varip : garde l'état d'un tick à l'autre
+varip bool cx_L = false
+varip bool cx_S = false
+
 // ══════════════════════════════════════════════════════════════
 // TABLEAU
 // ══════════════════════════════════════════════════════════════
@@ -711,6 +759,7 @@ f_qTxt(float p) =>
     n  = f_q(p)
     r1 = f_risk1(p)
     n > 0 ? str.tostring(n) + (n > 1 ? " micros · " : " micro · ") + str.tostring(n * r1, "#") + " $" : "1 micro = " + str.tostring(r1, "#") + " $"
+
 // contexte d'une bougie supérieure en cours : sens, et GODLIKE si le corps suffit
 f_ctx(float b, float a) => na(b) ? "—" : (b > 0 ? "LONG" : "SHORT") + (math.abs(b) >= gd_k * a ? " · GODLIKE" : " · faible")
 
@@ -721,6 +770,13 @@ var table tb = table.new(p_tb, 2, 14, bgcolor=k_fond, border_width=1, border_col
 f_l(int r, string a, string v, color c) =>
     table.cell(tb, 0, r, a, text_color=k_or, text_size=sz, text_halign=text.align_left, text_valign=text.align_top)
     table.cell(tb, 1, r, v, text_color=c, text_size=sz, text_halign=text.align_right)
+// contexte : état en gros sur la ligne r, raison dessous
+f_cx(int r, string a, bool pr, string s) =>
+    fd = pr ? k_or : k_gris
+    ct = pr ? k_fond : k_txt
+    table.cell(tb, 0, r, a, text_color=ct, text_size=szG, text_halign=text.align_left, bgcolor=fd)
+    table.cell(tb, 1, r, pr ? "PROCHE" : "LOIN", text_color=ct, text_size=szG, text_halign=text.align_right, bgcolor=fd)
+    f_l(r + 1, "", s, k_txt)
 f_titre(int r, string a, color c, color fond, string taille) =>
     table.cell(tb, 0, r, a, text_color=c, text_size=taille, bgcolor=fond)
 
@@ -775,14 +831,24 @@ if barstate.islast and ai_tab
             f_titre(1, f_crTxt(cr), k_txt, f_crCol(cr), sz)
             rb = time_close - timenow
             f_titre(2, "En attente · " + (rb > 0 ? "provisoire, clôture dans " + f_duree(rb) : "bougie finie"), k_txt, k_fond, sz)
-            f_l(3, "1 h", f_ctx(fi1b, fi1t), k_txt)
-            f_l(4, "4 h", f_ctx(fi4b, fi4t), k_txt)
-            f_l(5, "Manque pour LONG", f_manque(1), k_txt)
-            f_l(6, "Manque pour SHORT", f_manque(-1), k_txt)
-            n := 7
-            if al_dir != 0 and tf_2
-                f_l(n, "Dernier signal", (al_dir > 0 ? "LONG " : "SHORT ") + str.format_time(al_t0, "dd/MM HH:mm", "Europe/Paris") + " · " + (fin == 1 ? "stop" : fin == 2 ? "objectif" : fin == 3 ? "stop ou objectif, ordre inconnu" : fin == 4 ? "heure de sortie" : "fin de fenêtre"), k_txt)
-                n += 1
+            if tf_2
+                f_l(3, "1 h", f_ctx(fi1b, fi1t), k_txt)
+                f_l(4, "4 h", f_ctx(fi4b, fi4t), k_txt)
+                f_l(5, "Manque pour LONG", f_manque(1), k_txt)
+                f_l(6, "Manque pour SHORT", f_manque(-1), k_txt)
+                n := 7
+                if al_dir != 0 and tf_2
+                    f_l(n, "Dernier signal", (al_dir > 0 ? "LONG " : "SHORT ") + str.format_time(al_t0, "dd/MM HH:mm", "Europe/Paris") + " · " + (fin == 1 ? "stop" : fin == 2 ? "objectif" : fin == 3 ? "stop ou objectif, ordre inconnu" : fin == 4 ? "heure de sortie" : "fin de fenêtre"), k_txt)
+                    n += 1
+            else
+                [prL, raL] = f_contexte(1, cx_L)
+                [prS, raS] = f_contexte(-1, cx_S)
+                cx_L := prL
+                cx_S := prS
+                f_cx(3, "Contexte LONG", prL, raL)
+                f_cx(5, "Contexte SHORT", prS, raS)
+                f_l(7, "Prochain signal possible", (prL or prS) and rb > 0 ? f_h(time_close) : "–", k_txt)
+                n := 8
         f_l(n, "15 min", t15, k_txt)
         n += 1
         if jr_resOn
