@@ -6,7 +6,7 @@
 // GRAPHIQUE : MNQ1! ou MES1!, Heikin Ashi. Il s'adapte à l'unité, sans réglage à changer :
 //   2 min  = flux F15 b (préréglage 56 + bougie 15 min en cours dans le sens) ;
 //   15 min = flux classique (préréglage 56 seul). Toute autre unité : message, rien n'est calculé.
-// Tableau et dessins : GODLIKE seulement. Un « 56 seul » est quand même pris par la stratégie, comme dans
+// Tableau : GODLIKE seulement (dessins : voir 5). Un « 56 seul » est quand même pris par la stratégie, comme dans
 // FIABLE, car il occupe la position et peut bloquer le signal suivant. Il est marqué « 56 seul » dans la
 // liste des trades : le bilan du testeur mélange donc les deux.
 //
@@ -24,7 +24,9 @@
 //    En 2 min, la stratégie (comme FIABLE) sort à l'ouverture de 22h16 ; le tableau garde 22h15.
 //    Le tableau suit les niveaux de l'ALERTE, la stratégie ceux de son prix d'entrée : ils peuvent finir à
 //    un moment différent.
-// 5. DESSINS : boîtes, lignes et flèches de FIABLE, mêmes formes et couleurs, GODLIKE seulement.
+// 5. DESSINS : boîtes, lignes et flèches de FIABLE. Couleurs normales = trades à prendre (GODLIKE du flux du
+//    graphique). Plus pâles = les autres : « 56 seul » et, en 2 min, ceux de la 5669 classique (sans filtre
+//    F15 b), suivis par une 2e position calculée ici, sans aucun ordre. Un trade commun n'est dessiné qu'une fois.
 //    Position SIMULÉE, pas le compte Apex. Prix réels du contrat, donc décalés des bougies Heikin Ashi.
 //    Les textes « S 2 · GODLIKE » et « Obj S +2 » sont dessinés par ARGOS, car les marques natives de TradingView
 //    ne s'affichaient pas chez Jeremy. Si elles reviennent, en double : couper « Textes des trades » ici, ou
@@ -44,7 +46,7 @@ strategy("A.R.G.O.S", shorttitle="ARGOS", overlay=true,
      margin_long=5, margin_short=5,
      process_orders_on_close=false, calc_on_every_tick=true, calc_on_order_fills=false,
      fill_orders_on_standard_ohlc=true,
-     max_lines_count=500, max_boxes_count=500, max_labels_count=250)
+     max_lines_count=500, max_boxes_count=500, max_labels_count=450)
 
 grp_ai = "Trade"
 ai_risk = input.float(200, "Risque par trade ($)", group=grp_ai, minval=10, step=10)
@@ -79,6 +81,7 @@ k_oran = input.color(#A8672F, "Créneau testing", group=grp_st)
 k_gris = input.color(#3A4356, "Hors créneau", group=grp_st)
 // déclaré en dernier : un réglage inséré au milieu peut décaler ceux déjà enregistrés sur le graphique
 ds_txt = input.bool(true, "Textes des trades", group=grp_ds, tooltip="« S 2 · GODLIKE » à l'entrée, « Obj S +2 » à la sortie. À couper si les marques de TradingView s'affichent aussi.")
+ds_aut = input.bool(true, "Afficher aussi les autres trades", group=grp_ds, tooltip="En plus pâle : 56 seul et, en 2 min, les trades de la 5669 classique que le filtre F15 b écarte. Dessins seulement : ni le tableau, ni les ordres simulés. « Trades dessinés » s'applique à chaque groupe.")
 
 // ─── Préréglage 56 et réglages par défaut de FIABLE, en dur ───
 e_sigOn  = true
@@ -540,8 +543,60 @@ var array<label> dr_txE = array.new_label()   // textes d'entrée
 var array<label> dr_txS = array.new_label()   // textes de sortie
 var label dr_tE = na
 // texte foncé sans fond, hors de la boîte : haut = au-dessus du prix y, sinon en dessous
-f_texte(int x, float y, string t, bool haut) =>
-    label.new(x, y, t, style=haut ? label.style_label_down : label.style_label_up, color=color.new(color.white, 100), textcolor=#1F2937, size=size.small)
+f_texte(int x, float y, string t, bool haut, color c) =>
+    label.new(x, y, t, style=haut ? label.style_label_down : label.style_label_up, color=color.new(color.white, 100), textcolor=c, size=size.small)
+c_tx  = #1F2937
+c_txA = color.new(#1F2937, 45)
+// ─── autres trades : mêmes dessins, plus pâles ───
+type Autre
+    box   bR
+    box   bT
+    line  lE
+    label tE
+    label tS
+    float tp
+var array<Autre> dr_aut = array.new<Autre>()
+var Autre ps_a = na      // trade « 56 seul » de la stratégie
+f_autre(int d, float dist, string t) =>
+    e  = math.round_to_mintick(r_c)
+    st = math.round_to_mintick(r_c - d * dist)
+    tp = math.round_to_mintick(r_c + d * x_tpR * dist)
+    a  = Autre.new(tp=tp)
+    if ds_box
+        a.bR := box.new(bar_index, math.max(e, st), bar_index + 1, math.min(e, st), border_color=color.new(c_risk, 80), bgcolor=color.new(c_risk, 93))
+        a.bT := box.new(bar_index, math.max(e, tp), bar_index + 1, math.min(e, tp), border_color=color.new(c_gain, 80), bgcolor=color.new(c_gain, 93))
+        a.lE := line.new(bar_index, e, bar_index + 1, e, color=color.new(c_trt, 60), style=line.style_dotted, width=1)
+    if ds_txt
+        a.tE := f_texte(bar_index, st, (d > 0 ? "L " : "S ") + str.tostring(st_q) + " · " + t, d < 0, c_txA)
+    a
+f_autreOte(Autre a) =>
+    box.delete(a.bR)
+    box.delete(a.bT)
+    line.delete(a.lE)
+    label.delete(a.tE)
+    label.delete(a.tS)
+f_autreSuit(Autre a) =>
+    box.set_right(a.bR, bar_index)
+    box.set_right(a.bT, bar_index)
+    line.set_x2(a.lE, bar_index)
+f_autreFin(Autre a, int d, int x, string t) =>
+    if ds_txt
+        a.tS := f_texte(x, a.tp, t + (d > 0 ? " -" : " +") + str.tostring(st_q), d > 0, c_txA)
+f_autreGarde(Autre a) =>
+    array.push(dr_aut, a)
+    if array.size(dr_aut) > ds_n
+        f_autreOte(array.shift(dr_aut))
+// position « classique » (2 min) : 56 sans filtre F15 b, mêmes règles que la stratégie, aucun ordre
+var int    cl_dir  = 0
+var bool   cl_fixe = false
+var float  cl_dist = na
+var float  cl_e    = na
+var int    cl_bar  = na
+var string cl_out  = ""    // sortie au marché décidée à la clôture précédente
+var Autre  cl_a    = na    // na = trade commun, déjà dessiné par la stratégie
+bool autre_L = false
+bool autre_S = false
+bool ps_new  = false       // la stratégie entre à cette clôture
 
 // heure de sortie : 16 bougies, avancée à la fin de fenêtre (22h15 Paris) ou de séance (règle pf de FIABLE)
 f_sortie(int t) =>
@@ -582,6 +637,9 @@ if ps_dir != 0 and not ps_fixe
         box.delete(dr_bT)
         line.delete(dr_lE)
         label.delete(dr_tE)
+        if not na(ps_a)
+            f_autreOte(ps_a)
+        ps_a  := na
         dr_bR := na
         dr_bT := na
         dr_lE := na
@@ -591,13 +649,19 @@ if ps_dir != 0 and ps_fixe and not na(dr_bR)
     box.set_right(dr_bR, bar_index)
     box.set_right(dr_bT, bar_index)
     line.set_x2(dr_lE, bar_index)
+if ps_dir != 0 and ps_fixe and not na(ps_a)
+    f_autreSuit(ps_a)
 // 2. trade terminé
 if ps_dir != 0 and ps_fixe and pos == 0
     // texte de sortie du côté de l'objectif : sous la boîte en short, au-dessus en long (al_t est encore celui de ce trade)
-    if ds_txt and ps_god and nCT > ps_ct0
+    if ds_txt and (ps_god or not na(ps_a)) and nCT > ps_ct0
         cm = strategy.closedtrades.exit_comment(ps_ct0)
         tx = na(cm) or cm == "" ? "Sortie" : str.startswith(cm, "Temps") ? "Temps" : cm
-        array.push(dr_txS, f_texte(strategy.closedtrades.exit_bar_index(ps_ct0), al_t, tx + (ps_dir > 0 ? " -" : " +") + str.tostring(st_q), ps_dir > 0))
+        xS = strategy.closedtrades.exit_bar_index(ps_ct0)
+        if ps_god
+            array.push(dr_txS, f_texte(xS, al_t, tx + (ps_dir > 0 ? " -" : " +") + str.tostring(st_q), ps_dir > 0, c_tx))
+        if not ps_god
+            f_autreFin(ps_a, ps_dir, xS, tx)
     ps_dir  := 0
     ps_fixe := false
 // 3. position ouverte : stop et objectif en prix absolus, puis sortie de fenêtre ou au temps
@@ -623,6 +687,13 @@ if ok_g and barstate.isconfirmed and libre and (dec_L or dec_S)
     dr_bT := na
     dr_lE := na
     dr_tE := na
+    ps_a  := na
+    ps_new := true
+    if not ps_god and ds_aut
+        ps_a := f_autre(d, ps_dist, "56 seul")
+        f_autreGarde(ps_a)
+        autre_L := d > 0
+        autre_S := d < 0
     if ps_god
         entree_L := d > 0
         entree_S := d < 0
@@ -646,12 +717,61 @@ if ok_g and barstate.isconfirmed and libre and (dec_L or dec_S)
                 line.delete(array.shift(dr_lines))
         if ds_txt
             // texte d'entrée du côté du stop : au-dessus de la boîte en short, dessous en long
-            dr_tE := f_texte(bar_index, al_s, (d > 0 ? "L " : "S ") + str.tostring(st_q) + " · GODLIKE", d < 0)
+            dr_tE := f_texte(bar_index, al_s, (d > 0 ? "L " : "S ") + str.tostring(st_q) + " · GODLIKE", d < 0, c_tx)
             array.push(dr_txE, dr_tE)
             while array.size(dr_txE) > ds_n
                 label.delete(array.shift(dr_txE))
             while array.size(dr_txS) > ds_n - 1
                 label.delete(array.shift(dr_txS))
+
+// 5. position « classique » en 2 min, pour l'affichage seulement. Même déroulé que la stratégie : entrée à
+//    l'ouverture suivante avec 1 tick de glissement, stop / objectif aux vrais prix, sorties au marché à l'ouverture.
+if tf_2 and ok_g and ds_aut
+    if cl_dir != 0 and not cl_fixe
+        cl_e    := r_o + cl_dir * syminfo.mintick
+        cl_bar  := bar_index
+        cl_fixe := true
+    if cl_dir != 0
+        if not na(cl_a)
+            f_autreSuit(cl_a)
+        // bougie de remplissage : distances arrondies au tick, comme la stratégie
+        mt  = syminfo.mintick
+        ds  = bar_index == cl_bar ? math.max(1, math.round(cl_dist / mt)) * mt : cl_dist
+        dt  = bar_index == cl_bar ? math.max(1, math.round(x_tpR * cl_dist / mt)) * mt : x_tpR * cl_dist
+        cSt = cl_e - cl_dir * ds
+        cTp = cl_e + cl_dir * dt
+        cS  = cl_dir > 0 ? r_l <= cSt : r_h >= cSt
+        cT  = cl_dir > 0 ? r_h >= cTp : r_l <= cTp
+        // les deux dans la même bougie : ordre supposé par TradingView (l'extrême le plus proche de l'ouverture d'abord)
+        hautAvant = r_h - r_o < r_o - r_l
+        objAvant  = cl_dir * (r_o - cTp) >= 0 or (cl_dir * (r_o - cSt) > 0 and hautAvant == (cl_dir > 0))
+        sens = cl_dir > 0 ? " L" : " S"
+        string so = cl_out != "" ? cl_out : cS and cT ? (objAvant ? "Obj" : "Stop") + sens : cS ? "Stop" + sens : cT ? "Obj" + sens : ""
+        if so != ""
+            if not na(cl_a)
+                f_autreFin(cl_a, cl_dir, bar_index, so)
+            cl_dir  := 0
+            cl_fixe := false
+            cl_out  := ""
+        else if barstate.isconfirmed
+            cl_out := fin_apres ? "Fin de séance" : bar_index - cl_bar + 1 >= x_tBar ? "Temps" : ""
+    cla_L = sig_long  and not sig_short and commun_ok and fi1b > 0  and fi4b > 0  and jr_e <= f_eMax
+    cla_S = sig_short and not sig_long  and commun_ok and fi1b <= 0 and fi4b <= 0 and jr_e >= -f_eMax
+    if barstate.isconfirmed and cl_dir == 0 and (cla_L or cla_S)
+        cl_dir  := cla_L ? 1 : -1
+        cl_fixe := false
+        cl_dist := x_atrK * r_atr
+        cl_out  := ""
+        cl_a    := na
+        // la stratégie entre à la même clôture : même trade, un seul dessin
+        if not ps_new
+            cGod = cla_L ? gd_L : gd_S
+            cF15 = cla_L ? f15_L : f15_S
+            // F15 b d'accord mais stratégie occupée par un autre trade : le dire, ce n'est pas le filtre qui l'écarte
+            cl_a := f_autre(cl_dir, cl_dist, not cGod ? "56 seul" : cF15 ? "GODLIKE déjà en trade" : "GODLIKE sans F15 b")
+            f_autreGarde(cl_a)
+            autre_L := cla_L
+            autre_S := cla_S
 
 plotshape(ds_fle and entree_L, "Entrée long (signal)",  style=shape.triangleup,   location=location.belowbar, color=color.new(#00C853, 0), size=size.small, text="L", textcolor=#14532D)
 plotshape(ds_fle and entree_S, "Entrée short (signal)", style=shape.triangledown, location=location.abovebar, color=color.new(#D50000, 0), size=size.small, text="S", textcolor=#6B1F2B)
@@ -659,6 +779,8 @@ enPosL = ds_lig and pos != 0 and ps_dir != 0 and ps_fixe and ps_god
 plot(enPosL ? ps_e  : na, "Entrée", color=color.new(#2962FF, 0), style=plot.style_linebr, linewidth=2)
 plot(enPosL ? ps_st : na, "SL",     color=color.new(#FF1744, 0), style=plot.style_steplinebr, linewidth=3)
 plot(enPosL ? ps_tp : na, "TP",     color=color.new(#00C853, 0), style=plot.style_linebr, linewidth=3)
+plotshape(ds_fle and autre_L, "Autre long (signal)",  style=shape.triangleup,   location=location.belowbar, color=color.new(#00C853, 65), size=size.small, text="L", textcolor=color.new(#14532D, 45))
+plotshape(ds_fle and autre_S, "Autre short (signal)", style=shape.triangledown, location=location.abovebar, color=color.new(#D50000, 65), size=size.small, text="S", textcolor=color.new(#6B1F2B, 45))
 
 // ══════════════════════════════════════════════════════════════
 // CRÉNEAU
