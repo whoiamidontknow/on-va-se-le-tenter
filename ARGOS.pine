@@ -14,11 +14,12 @@
 //    CLÔTURE de la bougie. Bougies 1 h / 4 h / 15 min EN COURS reconstituées : aucune donnée future.
 //    FIABLE lit dans l'historique leur valeur finale : son graphique rechargé peut donc différer d'ARGOS,
 //    qui suit ce que les alertes voyaient.
-// 2. SANS TRADE : créneau, contexte, ce qui manque. PROVISOIRE jusqu'à la clôture de la bougie.
+// 2. SANS SIGNAL EN COURS : mêmes lignes qu'au signal. Le dernier signal GODLIKE reste affiché, bandeau gris
+//    TERMINÉ avec sa fin, niveaux atténués. Aucun signal dans l'historique chargé : EN ATTENTE.
 // 3. AU SIGNAL : ENTRE si RR au vrai prix ≥ minimum ET signal et heure actuelle dans un créneau autorisé ;
 //    sinon LAISSE, avec la raison. Micros = partie entière de risque / risque d'un micro au prix actuel,
 //    hors frais et glissement. Si un micro dépasse le risque réglé : « 1 micro = X $ », sans rien bloquer.
-//    Quand le stop, l'objectif ou l'heure de sortie est atteint, retour au tableau d'attente.
+//    Quand le stop, l'objectif ou l'heure de sortie est atteint, le bandeau passe à TERMINÉ.
 // 4. HEURE DE SORTIE : 16 bougies après le signal, avancée à 22h15 (fenêtre de FIABLE) ou à la fin de séance CME.
 //    En 2 min, la stratégie (comme FIABLE) sort à l'ouverture de 22h16 ; le tableau garde 22h15.
 //    Le tableau suit les niveaux de l'ALERTE, la stratégie ceux de son prix d'entrée : ils peuvent finir à
@@ -635,7 +636,7 @@ plot(enPosL ? ps_st : na, "SL",     color=color.new(#FF1744, 0), style=plot.styl
 plot(enPosL ? ps_tp : na, "TP",     color=color.new(#00C853, 0), style=plot.style_linebr, linewidth=3)
 
 // ══════════════════════════════════════════════════════════════
-// CRÉNEAU ET CE QUI MANQUE
+// CRÉNEAU
 // ══════════════════════════════════════════════════════════════
 // 0 hors créneau, 1 principal, 2 à confirmer, 3 vendredi après 16h30, 4 férié ou séance raccourcie
 f_cren(int t) =>
@@ -649,55 +650,12 @@ f_cren(int t) =>
 f_crTxt(int c) => c == 4 ? "FÉRIÉ OU SÉANCE RACCOURCIE" : c == 3 ? "VENDREDI APRÈS 16H30" : c == 1 ? "Créneau principal · 15h30-22h" : c == 2 ? "Créneau à confirmer · 9h-15h30" : "Hors créneau"
 f_crCol(int c) => c >= 3 ? k_bord : c == 1 ? k_vert : c == 2 ? k_oran : k_gris
 
-// vrais plus haut / plus bas de la bougie supérieure en cours (comme dans f_fiForming)
-f_ext(simple string tf) =>
-    var float h = na
-    var float l = na
-    if timeframe.change(tf) or na(h)
-        h := r_h
-        l := r_l
-    else
-        h := math.max(h, r_h)
-        l := math.min(l, r_l)
-    [h, l]
-[x1h, x1l] = f_ext("60")
-[x4h, x4l] = f_ext("240")
-// points de prix qui manquent pour GODLIKE (0 = atteint) : 1/4 de corps par point jusqu'à l'extrême, 1/2 au-delà
-f_pts(int d, float corps, float atrF, float h, float l) =>
-    m = gd_k * atrF - d * corps
-    place = d > 0 ? h - r_c : r_c - l
-    x = m <= 0 ? 0.0 : 4 * m <= place ? 4 * m : place + 2 * (m - place / 4)
-    math.ceil(x / syminfo.mintick - 1e-6) * syminfo.mintick
-f_aj(string a, string b) => a == "" ? b : a + "\n" + b
-f_manque(int d) =>
-    lg = d > 0
-    x1 = f_pts(d, fi1b, fi1t, x1h, x1l)
-    x4 = f_pts(d, fi4b, fi4t, x4h, x4l)
-    sg = lg ? "+" : "−"
-    string s = ""
-    if lg ? sig_short : sig_long
-        s := f_aj(s, "signal inverse présent")
-    else if not (lg ? sig_long : sig_short)
-        s := f_aj(s, "le signal")
-    if na(x1) or x1 > 0
-        s := f_aj(s, "1 h : " + (na(x1) ? "—" : sg + str.tostring(x1, format.mintick) + " pts"))
-    if na(x4) or x4 > 0
-        s := f_aj(s, "4 h : " + (na(x4) ? "—" : sg + str.tostring(x4, format.mintick) + " pts"))
-    if not (lg ? f15_L : f15_S)
-        s := f_aj(s, "15 min dans l'autre sens")
-    if na(jr_e) or (lg ? jr_e > f_eMax : jr_e < -f_eMax)
-        s := f_aj(s, "trop loin de l'EMA50")
-    if not commun_ok
-        s := f_aj(s, "horaires")
-    if not libre
-        s := f_aj(s, "trade simulé en cours")
-    s == "" ? "rien, si la bougie ferme ainsi" : s
-
 // ══════════════════════════════════════════════════════════════
 // TABLEAU
 // ══════════════════════════════════════════════════════════════
 f_px(float v) => str.tostring(v, format.mintick)
 f_h(int t) => str.format_time(t, "HH:mm", "Europe/Paris")
+f_j(int t) => str.format_time(t, "dd/MM", "Europe/Paris")
 f_duree(int ms) =>
     s = math.max(0, int(ms / 1000))
     h = int(math.floor(s / 3600))
@@ -711,8 +669,6 @@ f_qTxt(float p) =>
     n  = f_q(p)
     r1 = f_risk1(p)
     n > 0 ? str.tostring(n) + (n > 1 ? " micros · " : " micro · ") + str.tostring(n * r1, "#") + " $" : "1 micro = " + str.tostring(r1, "#") + " $"
-// contexte d'une bougie supérieure en cours : sens, et GODLIKE si le corps suffit
-f_ctx(float b, float a) => na(b) ? "—" : (b > 0 ? "LONG" : "SHORT") + (math.abs(b) >= gd_k * a ? " · GODLIKE" : " · faible")
 
 p_tb = ai_pos == "Top Center" ? position.top_center : ai_pos == "Top Right" ? position.top_right : ai_pos == "Middle Right" ? position.middle_right : ai_pos == "Bottom Right" ? position.bottom_right : ai_pos == "Top Left" ? position.top_left : position.bottom_left
 sz   = ai_sz == "Petit" ? size.small : ai_sz == "Normal" ? size.normal : size.large
@@ -766,19 +722,20 @@ if barstate.islast and ai_tab
             table.cell_set_bgcolor(tb, 1, 8, f_crCol(cr))
             n := 9
         else
-            // ─── attente ───
-            f_titre(0, titre, k_or, k_fond, sz)
-            f_titre(1, f_crTxt(cr), k_txt, f_crCol(cr), sz)
-            rb = time_close - timenow
-            f_titre(2, "En attente · " + (rb > 0 ? "provisoire, clôture dans " + f_duree(rb) : "bougie finie"), k_txt, k_fond, sz)
-            f_l(3, "1 h", f_ctx(fi1b, fi1t), k_txt)
-            f_l(4, "4 h", f_ctx(fi4b, fi4t), k_txt)
-            f_l(5, "Manque pour LONG", f_manque(1), k_txt)
-            f_l(6, "Manque pour SHORT", f_manque(-1), k_txt)
-            n := 7
-            if al_dir != 0
-                f_l(n, "Dernier signal", (al_dir > 0 ? "LONG " : "SHORT ") + str.format_time(al_t0, "dd/MM HH:mm", "Europe/Paris") + " · " + (fin == 1 ? "stop" : fin == 2 ? "objectif" : fin == 3 ? "stop ou objectif, ordre inconnu" : fin == 4 ? "heure de sortie" : "fin de fenêtre"), k_txt)
-                n += 1
+            // ─── pas de signal en cours : mêmes lignes, dernier signal GODLIKE gardé en atténué, bandeau toujours gris ───
+            vu   = al_dir != 0
+            pale = color.new(k_txt, 50)
+            f_titre(0, titre + "  ·  signal " + (vu ? (f_j(al_t0) == f_j(timenow) ? "" : f_j(al_t0) + " ") + f_h(al_t0) : "–"), k_or, k_fond, sz)
+            f_titre(1, not vu ? "EN ATTENTE" : "TERMINÉ · " + (fin == 1 ? "stop touché" : fin == 2 ? "objectif touché" : fin == 3 ? "stop ou objectif touché" : fin == 4 ? "heure de sortie" : "fin de fenêtre"), k_txt, k_gris, szG)
+            f_titre(2, not vu ? "–" : al_dir > 0 ? "LONG" : "SHORT", k_txt, k_fond, szG)
+            f_l(3, "Stop", vu ? f_px(al_s) : "–", pale)
+            f_l(4, "Objectif", vu ? f_px(al_t) : "–", pale)
+            f_l(5, "RR maintenant", "–", pale)
+            f_l(6, "Prix limite", "–", pale)
+            f_l(7, "Temps restant", "–", pale)
+            f_l(8, "Créneau", f_crTxt(cr), k_txt)
+            table.cell_set_bgcolor(tb, 1, 8, f_crCol(cr))
+            n := 9
         f_l(n, "15 min", t15, k_txt)
         n += 1
         if jr_resOn
