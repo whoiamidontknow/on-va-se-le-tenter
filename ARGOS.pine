@@ -1,0 +1,789 @@
+//@version=6
+// ══════════════════════════════════════════════════════════════
+// A.R.G.O.S V1 (23/12/2026) : l'indicateur unique du trading manuel de Jeremy.
+// STRATEGY() DE SIMULATION : les trades n'existent que dans le testeur de TradingView. Aucun alert(),
+// aucun alert_message, aucun webhook, aucun jeton. Ne pas créer d'alerte TradingView sur ce script.
+// GRAPHIQUE : MNQ1! ou MES1!, Heikin Ashi. Il s'adapte à l'unité, sans réglage à changer :
+//   2 min  = flux F15 b (préréglage 56 + bougie 15 min en cours dans le sens) ;
+//   15 min = flux classique (préréglage 56 seul). Toute autre unité : message, rien n'est calculé.
+// Tableau et dessins : GODLIKE seulement. Un « 56 seul » est quand même pris par la stratégie, comme dans
+// FIABLE, car il occupe la position et peut bloquer le signal suivant. Il est marqué « 56 seul » dans la
+// liste des trades : le bilan du testeur mélange donc les deux.
+//
+// 1. SIGNAL : même décision que AIDE_ENTREE.pine (blocs recopiés de Strat5669_FIABLE.pine), prise à la
+//    CLÔTURE de la bougie. Bougies 1 h / 4 h / 15 min EN COURS reconstituées : aucune donnée future.
+//    FIABLE lit dans l'historique leur valeur finale : son graphique rechargé peut donc différer d'ARGOS,
+//    qui suit ce que les alertes voyaient.
+// 2. SANS TRADE : créneau, contexte, ce qui manque. PROVISOIRE jusqu'à la clôture de la bougie.
+// 3. AU SIGNAL : ENTRE si RR au vrai prix ≥ minimum ET signal et heure actuelle dans un créneau autorisé ;
+//    sinon LAISSE, avec la raison. Micros = partie entière de risque / risque d'un micro au prix actuel,
+//    hors frais et glissement. Si un micro dépasse le risque réglé : « 1 micro = X $ », sans rien bloquer.
+//    Quand le stop, l'objectif ou l'heure de sortie est atteint, retour au tableau d'attente.
+// 4. HEURE DE SORTIE : 16 bougies après le signal, avancée à 22h15 (fenêtre de FIABLE) ou à la fin de séance CME.
+//    En 2 min, la stratégie (comme FIABLE) sort à l'ouverture de 22h16 ; le tableau garde 22h15.
+//    Le tableau suit les niveaux de l'ALERTE, la stratégie ceux de son prix d'entrée : ils peuvent finir à
+//    un moment différent.
+// 5. DESSINS : boîtes, lignes et flèches de FIABLE, mêmes formes et couleurs, GODLIKE seulement.
+//    Position SIMULÉE, pas le compte Apex. Prix réels du contrat, donc décalés des bougies Heikin Ashi.
+//    (TradingView ajoute ses propres marques de trades : réglage Style > Trades sur le graphique.)
+// 5 bis. ORDRES : tous envoyés à la clôture d'une bougie (barstate.isconfirmed) ; entrée et sortie au temps
+//    remplies à l'ouverture suivante, vrais prix, frais et glissement de FIABLE. calc_on_every_tick ne sert
+//    qu'au tableau en direct. En direct, stop et objectif se remplissent dans l'ordre réel des échanges ;
+//    après un rechargement, TradingView suppose cet ordre : un même trade peut changer de résultat.
+// 6. FÉRIÉS : liste écrite à la main dans les réglages, à revoir chaque année sur le site du CME.
+// Rien ne bouge entre deux échanges : « Calculé à » donne l'heure du dernier calcul.
+// ══════════════════════════════════════════════════════════════
+strategy("A.R.G.O.S", shorttitle="ARGOS", overlay=true,
+     initial_capital=25000, currency=currency.USD,
+     default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=0,
+     commission_type=strategy.commission.cash_per_contract, commission_value=1.25,
+     slippage=1,
+     margin_long=5, margin_short=5,
+     process_orders_on_close=false, calc_on_every_tick=true, calc_on_order_fills=false,
+     fill_orders_on_standard_ohlc=true,
+     max_lines_count=500, max_boxes_count=500)
+
+grp_ai = "Trade"
+ai_risk = input.float(200, "Risque par trade ($)", group=grp_ai, minval=10, step=10)
+ai_rr   = input.float(0.50, "RR minimum", group=grp_ai, minval=0.05, step=0.05)
+ai_qmax = input.int(60, "Micros maximum", group=grp_ai, minval=1, tooltip="60 = maximum du compte Apex 50k.")
+st_q    = input.int(2, "Contrats dans le testeur", group=grp_ai, minval=1, tooltip="2 comme FIABLE (préréglage 56). Sans effet sur le tableau.")
+
+grp_jr = "Jours"
+jr_fer = input.text_area("2026-12-24, 2026-12-25, 2027-01-01, 2027-01-18, 2027-02-15, 2027-03-26, 2027-05-31, 2027-06-18, 2027-07-05, 2027-09-06, 2027-11-25, 2027-11-26, 2027-12-24",
+     "Fériés et séances raccourcies (AAAA-MM-JJ)", group=grp_jr, tooltip="À vérifier sur le calendrier du CME avant chaque fête.")
+jr_resOn = input.bool(false, "Afficher le résultat du jour", group=grp_jr)
+jr_res   = input.float(0, "Résultat du jour ($)", group=grp_jr, step=10)
+jr_dat   = input.time(timestamp("2026-12-23T12:00:00+01:00"), "Date de ce résultat", group=grp_jr,
+     tooltip="Si ce n'est pas la date du jour, le tableau affiche « à saisir ».")
+
+grp_ds = "Dessins des trades"
+ds_box = input.bool(true, "Boîtes stop / objectif", group=grp_ds, tooltip="À couper si FIABLE est sur le même graphique.")
+ds_lig = input.bool(true, "Lignes ENTRÉE / SL / TP", group=grp_ds)
+ds_fle = input.bool(true, "Flèches L / S", group=grp_ds)
+ds_n   = input.int(50, "Trades dessinés (les plus récents)", group=grp_ds, minval=1, maxval=100)
+
+grp_st = "Style"
+ai_tab = input.bool(true, "Afficher le tableau", group=grp_st)
+ai_pos = input.string("Top Center", "Position du tableau", group=grp_st, options=["Top Center", "Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"])
+ai_sz  = input.string("Normal", "Taille du texte", group=grp_st, options=["Petit", "Normal", "Grand"])
+k_fond = input.color(#0B1426, "Fond", group=grp_st)
+k_txt  = input.color(#F1E9D2, "Texte", group=grp_st)
+k_or   = input.color(#B79A63, "Titres et filets", group=grp_st)
+k_vert = input.color(#1F4D3A, "ENTRE et créneau principal", group=grp_st)
+k_bord = input.color(#6B1F2B, "LAISSE et alertes", group=grp_st)
+k_oran = input.color(#A8672F, "Créneau à confirmer", group=grp_st)
+k_gris = input.color(#3A4356, "Hors créneau", group=grp_st)
+
+// ─── Préréglage 56 et réglages par défaut de FIABLE, en dur ───
+e_sigOn  = true
+e_moyen  = true
+e_heiOn  = true
+e_tlOn   = true
+e_lvlOn  = true
+e_clxOn  = true
+e_divOn  = true
+e_divX   = 2.5
+e_lvlAs  = true
+e_lvlLd  = true
+e_lvlUs  = true
+e_lvlMon = true
+gd_k     = 0.025
+f_eMax   = 0.6
+x_atrLen = 14
+x_atrK   = 3.0
+x_tpR    = 0.6667
+x_tBar   = 16
+x_pfOn   = true
+x_fenOn  = true
+x_fen    = "0020-2215"
+lv_vrai  = false
+nv_sesOn = false
+
+// ══════════════════════════════════════════════════════════════
+// CALCULS RECOPIÉS DE AIDE_ENTREE.pine / Strat5669_FIABLE.pine (ne pas modifier ici seul)
+// ══════════════════════════════════════════════════════════════
+r_tick = ticker.new(syminfo.prefix, syminfo.ticker, syminfo.session, adjustment.none, backadjustment.inherit, settlement_as_close.inherit)
+[r_o, r_h, r_l, r_c] = request.security(r_tick, timeframe.period, [open, high, low, close])
+r_tr  = na(r_c[1]) ? r_h - r_l : math.max(r_h - r_l, math.abs(r_h - r_c[1]), math.abs(r_l - r_c[1]))
+r_atr = ta.rma(r_tr, x_atrLen)
+hei_ohlc4_src = (open + high + low + close) / 4
+hei_exact    = ta.ema(hei_ohlc4_src, 4) > ta.ema(hei_ohlc4_src, 32)
+col_bull     = hei_exact
+hei_bull_flip = bar_index > 0 and col_bull     and not col_bull[1]
+hei_bear_flip = bar_index > 0 and not col_bull and     col_bull[1]
+ema_m1 = ta.ema(close, 50)
+bo_marge  = 3
+bo_us830  = true
+bo_us1000 = true
+bo_openUS = false
+bo_openEU = false
+bo_fomc   = false
+
+f_bo_pres(tz, hh, mm) =>
+    math.abs((hour(time, tz) * 60 + minute(time, tz)) - (hh * 60 + mm)) <= bo_marge
+
+f_sg_news() =>
+    ny = "America/New_York"
+    bool hit = false
+    if timeframe.isintraday
+        if bo_us830 and f_bo_pres(ny, 8, 30)
+            hit := true
+        if bo_us1000 and f_bo_pres(ny, 10, 0)
+            hit := true
+        if bo_openUS and f_bo_pres(ny, 9, 30)
+            hit := true
+        if bo_openEU and f_bo_pres("Europe/Paris", 9, 0)
+            hit := true
+        if bo_fomc and dayofweek(time, ny) == dayofweek.wednesday and f_bo_pres(ny, 14, 0)
+            hit := true
+    hit
+
+sg_force = 18
+sg_filter = true
+sg_v9     = true
+
+sg_sha = ta.ema(ohlc4, 4)
+sg_heiBull = sg_sha > ta.ema(ohlc4, 32)
+sg_ema50 = ta.ema(close, 50)
+[sg_diP, sg_diM, sg_adx] = ta.dmi(14, 14)
+
+sg_scoreMin = 50
+sg_atr   = ta.atr(14)
+sg_rng   = high - low
+sg_rngS  = math.max(sg_rng, syminfo.mintick)
+sg_br    = math.min(math.abs(close - open) / sg_rngS / 0.5, 1.0)
+sg_cpos  = sg_heiBull ? (close - low) / sg_rngS : (high - close) / sg_rngS
+sg_awick = sg_heiBull ? (high - close) / sg_rngS : (close - low) / sg_rngS
+sg_sStr  = (sg_br + (1.0 - math.min(sg_awick / 0.35, 1.0)) + math.min(sg_cpos / 0.67, 1.0)) / 3.0
+sg_sMom  = math.min(sg_rng / math.max(0.5 * sg_atr, syminfo.mintick), 1.0)
+sg_volMa = ta.sma(volume, 20)
+sg_sVol  = sg_volMa > 0 ? math.min(volume / sg_volMa, 1.0) : 0.0
+sg_sGap  = math.min(math.abs(open - close[1]) / math.max(0.3 * sg_atr, syminfo.mintick), 1.0)
+// Score = moyenne des QUATRE termes pondérés (l'englobement n'a aucun poids).
+sg_score = (sg_sStr + sg_sMom + sg_sVol + sg_sGap) / 4.0 * 100.0
+
+sg_newsBar = sg_filter and f_sg_news()
+
+var int sg_run = 0
+sg_run := bar_index == 0 ? 1 : sg_heiBull == sg_heiBull[1] ? sg_run + 1 : 1
+sg_ema60  = ta.ema(close, 60)
+sg_dBand  = sg_heiBull ? (close - math.max(sg_ema50, sg_ema60)) / sg_atr : (math.min(sg_ema50, sg_ema60) - close) / sg_atr
+sg_conv   = sg_dBand >= 0.3 or volume >= sg_volMa
+sg_satur  = sg_rng >= 0.5 * sg_atr or sg_cpos >= 0.67
+
+sg_base   = sg_run == 2 and sg_adx >= sg_force and (sg_heiBull ? close > sg_ema50 : close < sg_ema50) and sg_conv and (not sg_v9 or sg_satur) and not sg_newsBar
+sg_isFort = sg_score >= sg_scoreMin
+sg_long   = sg_base and sg_heiBull and sg_isFort
+sg_short  = sg_base and not sg_heiBull and sg_isFort
+sg_longM  = sg_base and sg_heiBull and not sg_isFort and sg_score >= sg_force
+sg_shortM = sg_base and not sg_heiBull and not sg_isFort and sg_score >= sg_force
+max_bars_back(high, 5000)
+max_bars_back(low, 5000)
+
+tl_bars   = 10
+tl_bufPct = 0.1
+tl_nT     = 3
+tl_newH   = 100
+tl_brkSrc = "Mèche + tampon"
+
+tl_buf    = tl_bufPct / 100.0
+tl_usePiv = true   // 2e point = pivot confirmé (original)
+tl_everyB = true   // droite revérifiée à chaque bougie (original)
+
+tl_f_val(x1, y1, x2, y2, x) =>
+    y1 + (y2 - y1) / (x2 - x1) * (x - x1)
+
+// --- résistance descendante (pivots hauts) ---
+tl_ph = ta.pivothigh(high, tl_bars, tl_bars)
+
+var float tl_rAncH = na
+var int   tl_rAncB = na
+var float tl_rX1 = na
+var float tl_rY1 = na
+var float tl_rX2 = na
+var float tl_rY2 = na
+var int   tl_rTouch = 0
+var int   tl_rValidAt = na
+var bool  tl_rActive = false
+var float tl_rLastH = na
+var int   tl_rLastB = na
+bool tl_rNewPiv = false
+
+if not na(tl_ph) and (na(tl_rAncH) or tl_ph > tl_rAncH or bar_index - tl_rAncB > tl_newH)
+    tl_rAncH := tl_ph
+    tl_rAncB := bar_index - tl_bars
+    tl_rLastH := na
+    tl_rLastB := na
+else if not na(tl_ph) and bar_index - tl_bars > tl_rAncB and tl_ph < tl_rAncH
+    tl_rLastH := tl_ph
+    tl_rLastB := bar_index - tl_bars
+    tl_rNewPiv := true
+
+float tl_rCH = na
+int   tl_rCB = na
+if not na(tl_rAncH)
+    if tl_usePiv
+        if not na(tl_rLastB) and (tl_everyB ? high < tl_rAncH : tl_rNewPiv)
+            tl_rCH := tl_rLastH
+            tl_rCB := tl_rLastB
+    else
+        if high < tl_rAncH and bar_index > tl_rAncB
+            tl_rCH := high
+            tl_rCB := bar_index
+
+if not na(tl_rCB) and bar_index - tl_rAncB < 4900
+    int  tl_tc = 0
+    bool tl_ok = true
+    for i = 0 to bar_index - tl_rAncB
+        tl_p = tl_f_val(float(tl_rAncB), tl_rAncH, float(tl_rCB), tl_rCH, float(bar_index - i))
+        if high[i] > tl_p * (1 + tl_buf)
+            tl_ok := false
+            break
+        if high[i] >= tl_p * (1 - tl_buf)
+            tl_tc += 1
+    if tl_ok and tl_tc >= tl_nT and (na(tl_rX1) or tl_rX1 != float(tl_rAncB) or tl_rX2 != float(tl_rCB))
+        tl_rX1 := float(tl_rAncB)
+        tl_rY1 := tl_rAncH
+        tl_rX2 := float(tl_rCB)
+        tl_rY2 := tl_rCH
+        tl_rTouch := tl_tc
+        tl_rValidAt := bar_index
+        tl_rActive := true
+
+// --- support ascendant (pivots bas) — miroir exact ---
+tl_pl = ta.pivotlow(low, tl_bars, tl_bars)
+
+var float tl_sAncL = na
+var int   tl_sAncB = na
+var float tl_sX1 = na
+var float tl_sY1 = na
+var float tl_sX2 = na
+var float tl_sY2 = na
+var int   tl_sTouch = 0
+var int   tl_sValidAt = na
+var bool  tl_sActive = false
+var float tl_sLastL = na
+var int   tl_sLastB = na
+bool tl_sNewPiv = false
+
+if not na(tl_pl) and (na(tl_sAncL) or tl_pl < tl_sAncL or bar_index - tl_sAncB > tl_newH)
+    tl_sAncL := tl_pl
+    tl_sAncB := bar_index - tl_bars
+    tl_sLastL := na
+    tl_sLastB := na
+else if not na(tl_pl) and bar_index - tl_bars > tl_sAncB and tl_pl > tl_sAncL
+    tl_sLastL := tl_pl
+    tl_sLastB := bar_index - tl_bars
+    tl_sNewPiv := true
+
+float tl_sCL = na
+int   tl_sCB = na
+if not na(tl_sAncL)
+    if tl_usePiv
+        if not na(tl_sLastB) and (tl_everyB ? low > tl_sAncL : tl_sNewPiv)
+            tl_sCL := tl_sLastL
+            tl_sCB := tl_sLastB
+    else
+        if low > tl_sAncL and bar_index > tl_sAncB
+            tl_sCL := low
+            tl_sCB := bar_index
+
+if not na(tl_sCB) and bar_index - tl_sAncB < 4900
+    int  tl_tc2 = 0
+    bool tl_ok2 = true
+    for i = 0 to bar_index - tl_sAncB
+        tl_p = tl_f_val(float(tl_sAncB), tl_sAncL, float(tl_sCB), tl_sCL, float(bar_index - i))
+        if low[i] < tl_p * (1 - tl_buf)
+            tl_ok2 := false
+            break
+        if low[i] <= tl_p * (1 + tl_buf)
+            tl_tc2 += 1
+    if tl_ok2 and tl_tc2 >= tl_nT and (na(tl_sX1) or tl_sX1 != float(tl_sAncB) or tl_sX2 != float(tl_sCB))
+        tl_sX1 := float(tl_sAncB)
+        tl_sY1 := tl_sAncL
+        tl_sX2 := float(tl_sCB)
+        tl_sY2 := tl_sCL
+        tl_sTouch := tl_tc2
+        tl_sValidAt := bar_index
+        tl_sActive := true
+
+// --- cassures ---
+bool tl_rBreak = false
+bool tl_sBreak = false
+if tl_rActive and not na(tl_rX1) and bar_index > tl_rValidAt
+    tl_rv = tl_f_val(tl_rX1, tl_rY1, tl_rX2, tl_rY2, bar_index)
+    if (tl_brkSrc == "Mèche + tampon" ? high > tl_rv * (1 + tl_buf) : tl_brkSrc == "Corps entier au-delà" ? math.min(open, close) > tl_rv : close > tl_rv)
+        tl_rBreak := true
+        tl_rActive := false
+if tl_sActive and not na(tl_sX1) and bar_index > tl_sValidAt
+    tl_sv = tl_f_val(tl_sX1, tl_sY1, tl_sX2, tl_sY2, bar_index)
+    if (tl_brkSrc == "Mèche + tampon" ? low < tl_sv * (1 - tl_buf) : tl_brkSrc == "Corps entier au-delà" ? math.max(open, close) < tl_sv : close < tl_sv)
+        tl_sBreak := true
+        tl_sActive := false
+
+clx_buyBody = 0.55
+clx_buyVol  = 1.5
+clx_selBody = 0.65
+clx_selVol  = 2.0
+clx_volLen  = 20
+
+clx_rg   = high - low
+clx_eps  = syminfo.mintick / 100.0
+clx_body = clx_rg > 0 ? (close - open) / clx_rg : 0.0
+clx_vma  = ta.sma(volume, clx_volLen)
+clx_vr   = clx_vma > 0 ? volume / clx_vma : 0.0
+clx_ok   = chart.is_heikinashi   // lu aussi en cours de bougie, comme AIDE_APERCU (même résultat à la clôture)
+clx_buy  = clx_ok and clx_rg > 0 and clx_vma > 0 and (open - low) <= clx_eps
+             and clx_body >= clx_buyBody and clx_vr >= clx_buyVol
+clx_sell = clx_ok and clx_rg > 0 and clx_vma > 0 and (high - open) <= clx_eps
+             and -clx_body >= clx_selBody and clx_vr >= clx_selVol
+lv_hi   = lv_vrai ? r_h : high
+lv_lo   = lv_vrai ? r_l : low
+lv_cl   = lv_vrai ? r_c : close
+mhl_def  = "Lundi 00:00 → mardi 07:30 (Paris)"
+mhl_finH = 7
+mhl_finM = 30
+lv_brk   = "Clôture"
+
+mhl_fen   = mhl_def == "Lundi 00:00 → mardi 07:30 (Paris)"
+mhl_dowP  = dayofweek(time, "Europe/Paris")
+mhl_minP  = hour(time, "Europe/Paris") * 60 + minute(time, "Europe/Paris")
+mhl_inFen = mhl_dowP == dayofweek.monday or (mhl_dowP == dayofweek.tuesday and mhl_minP < mhl_finH * 60 + mhl_finM)
+mhl_isMon = mhl_fen ? mhl_inFen : mhl_def == "Lundi calendaire (UTC)" ? dayofweek(time, "UTC") == dayofweek.monday : mhl_def == "Lundi calendaire (Paris)" ? dayofweek(time, "Europe/Paris") == dayofweek.monday : dayofweek(time_tradingday, "UTC") == dayofweek.monday
+mhl_new   = mhl_isMon and not mhl_isMon[1]
+mhl_fin   = not mhl_isMon and mhl_isMon[1]
+var float mhl_h = na
+var float mhl_l = na
+var bool  mhl_pret = false
+var bool  mhl_hautFait = false
+var bool  mhl_basFait  = false
+bool mhl_brkUp = false
+bool mhl_brkDn = false
+if timeframe.isintraday
+    if mhl_new
+        mhl_h := lv_hi
+        mhl_l := lv_lo
+        mhl_pret := false
+    else if mhl_isMon and not na(mhl_h)
+        mhl_h := math.max(mhl_h, lv_hi)
+        mhl_l := math.min(mhl_l, lv_lo)
+    // Les niveaux ne servent qu'une fois le lundi terminé, une seule cassure par côté.
+    if mhl_fin and not na(mhl_h)
+        mhl_pret := true
+        mhl_hautFait := false
+        mhl_basFait  := false
+    if mhl_pret and not mhl_isMon
+        if not mhl_hautFait and (lv_brk == "Clôture" ? lv_cl > mhl_h : lv_hi > mhl_h)
+            mhl_brkUp := true
+            mhl_hautFait := true
+        if not mhl_basFait and (lv_brk == "Clôture" ? lv_cl < mhl_l : lv_lo < mhl_l)
+            mhl_brkDn := true
+            mhl_basFait := true
+
+ses_days  = 2
+ses_asSes = "0900-1530"
+ses_ldSes = "0800-1630"
+ses_usSes = "0930-1600"
+var int ses_dayN = 0
+if ta.change(time("D")) != 0
+    ses_dayN += 1
+
+f_ses(_on, _sess, _tz, _sig) =>
+    inS = not na(time(timeframe.period, _sess, _tz))
+    var float h  = na
+    var float l  = na
+    var bool  run = false
+    var int   jour = na
+    var array<float> prx = array.new_float()
+    var array<bool>  hiF = array.new_bool()
+    var array<int>   age = array.new_int()
+    bool up = false
+    bool dn = false
+    actif = _on and timeframe.isintraday
+    if actif
+        // 1. la session vient de finir : ses deux niveaux passent sous surveillance
+        if not inS and inS[1] and run
+            array.push(prx, h), array.push(hiF, true),  array.push(age, jour)
+            array.push(prx, l), array.push(hiF, false), array.push(age, jour)
+            run := false
+        // 2. une session commence
+        if inS and not inS[1]
+            jour := ses_dayN
+            h := lv_hi
+            l := lv_lo
+            run := true
+        else if inS and run
+            h := math.max(h, lv_hi)
+            l := math.min(l, lv_lo)
+        // 3. niveaux terminés : retirés s'ils sont trop vieux, ou à leur traversée (= cassure)
+        if array.size(prx) > 0
+            for i = array.size(prx) - 1 to 0
+                p  = array.get(prx, i)
+                hi = array.get(hiF, i)
+                vieux = array.get(age, i) <= ses_dayN - ses_days
+                traverse = lv_brk == "Clôture" ? (hi ? lv_cl > p : lv_cl < p) : (hi ? lv_hi > p : lv_lo < p)
+                if vieux or traverse
+                    if traverse and not vieux and _sig
+                        if hi
+                            up := true
+                        else
+                            dn := true
+                    array.remove(prx, i), array.remove(hiF, i), array.remove(age, i)
+    [up, dn, prx, hiF]
+[ses_asUp, ses_asDn, ses_asP, ses_asH] = f_ses((e_lvlOn and e_lvlAs) or nv_sesOn, ses_asSes, "Asia/Tokyo",       e_lvlOn and e_lvlAs)
+[ses_ldUp, ses_ldDn, ses_ldP, ses_ldH] = f_ses((e_lvlOn and e_lvlLd) or nv_sesOn, ses_ldSes, "Europe/London",    e_lvlOn and e_lvlLd)
+[ses_usUp, ses_usDn, ses_usP, ses_usH] = f_ses((e_lvlOn and e_lvlUs) or nv_sesOn, ses_usSes, "America/New_York", e_lvlOn and e_lvlUs)
+lvl_up = ses_asUp or ses_ldUp or ses_usUp or (e_lvlMon and mhl_brkUp)
+lvl_dn = ses_asDn or ses_ldDn or ses_usDn or (e_lvlMon and mhl_brkDn)
+dv_ec  = (r_c - sg_ema50) / r_atr
+dv_rsi = ta.rsi(close, 14)
+// (appels ta.* hors des « and » : Pine v6 évalue les « and » de façon paresseuse)
+dv_hh  = ta.highest(r_h, 20)
+dv_ll  = ta.lowest(r_l, 20)
+dv_rH3 = ta.highest(dv_rsi, 3)
+dv_rHp = ta.highest(dv_rsi[3], 17)
+dv_rL3 = ta.lowest(dv_rsi, 3)
+dv_rLp = ta.lowest(dv_rsi[3], 17)
+dv_eH  = ta.highest(dv_ec, 3)
+dv_eL  = ta.lowest(dv_ec, 3)
+dv_sh  = math.max(r_h, r_h[1]) >= dv_hh and dv_rH3 < dv_rHp and r_c < r_o and dv_eH >= e_divX
+dv_lo  = math.min(r_l, r_l[1]) <= dv_ll and dv_rL3 > dv_rLp and r_c > r_o and dv_eL <= -e_divX
+sig_long  = (e_sigOn and (sg_long  or (e_moyen and sg_longM)))  or (e_heiOn and hei_bull_flip) or (e_tlOn and tl_rBreak) or (e_lvlOn and lvl_up) or (e_clxOn and clx_buy) or (e_divOn and dv_lo)
+sig_short = (e_sigOn and (sg_short or (e_moyen and sg_shortM))) or (e_heiOn and hei_bear_flip) or (e_tlOn and tl_sBreak) or (e_lvlOn and lvl_dn) or (e_clxOn and clx_sell) or (e_divOn and dv_sh)
+f_minParis(t) => hour(t, "Europe/Paris") * 60 + minute(t, "Europe/Paris")
+f_minChi(t) => hour(t, "America/Chicago") * 60 + minute(t, "America/Chicago")
+pf_min    = f_minChi(time_close)
+pf_apres  = x_pfOn and timeframe.isintraday and pf_min + timeframe.in_seconds() / 60 > 15 * 60 + 59 and pf_min <= 17 * 60
+// fenêtre de trading autorisée : fin = la bougie qui finit à l'heure de fin ou après
+fen_fin   = str.tonumber(str.substring(x_fen, 5, 7)) * 60 + str.tonumber(str.substring(x_fen, 7, 9))
+fen_in    = not na(time(timeframe.period, x_fen, "Europe/Paris"))
+fen_apres = x_fenOn and timeframe.isintraday and (not fen_in or f_minParis(time_close) >= fen_fin)
+jr_e     = math.round((close - ema_m1) / sg_atr * 10) / 10
+f_fiForming(simple string tf, float haO, float haCp, float atrP) =>
+    var float fo = na
+    var float fh = na
+    var float fl = na
+    if timeframe.change(tf) or na(fo)
+        fo := r_o
+        fh := r_h
+        fl := r_l
+    else
+        fh := math.max(fh, r_h)
+        fl := math.min(fl, r_l)
+    haC = (fo + fh + fl + r_c) / 4
+    haH = math.max(fh, haO, haC)
+    haL = math.min(fl, haO, haC)
+    trg = na(haCp) ? haH - haL : math.max(haH - haL, math.abs(haH - haCp), math.abs(haL - haCp))
+    atrF = na(atrP) ? na : (atrP * 13 + trg) / 14
+    [haC - haO, atrF]
+// HA open de la bougie en cours (fixé à son ouverture), close et ATR de la précédente : aucune fuite
+[fi1o, fi1cp, fi1a] = request.security(syminfo.tickerid, "60",  [open, close[1], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+[fi4o, fi4cp, fi4a] = request.security(syminfo.tickerid, "240", [open, close[1], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+[fi1b, fi1t] = f_fiForming("60", fi1o, fi1cp, fi1a)
+[fi4b, fi4t] = f_fiForming("240", fi4o, fi4cp, fi4a)
+// ─── Décision du 56 lue sur les bougies 1 h / 4 h / 15 min en cours ───
+[fi15o, fi15cp, fi15a] = request.security(syminfo.tickerid, "15", [open, close[1], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+[fi15b, fi15t] = f_fiForming("15", fi15o, fi15cp, fi15a)
+tf_2  = timeframe.in_seconds() == 120
+tf_15 = timeframe.in_seconds() == 900
+// filtre 15 min « b » en 2 min seulement ; en 15 min, FIABLE le désactive aussi
+f15_L = not tf_2 or fi15b > 0
+f15_S = not tf_2 or fi15b <= 0
+fin_apres = pf_apres or fen_apres
+commun_ok = not fin_apres and not na(r_atr) and not na(r_c)
+dec_L = sig_long  and not sig_short and commun_ok and fi1b > 0  and fi4b > 0  and f15_L and jr_e <= f_eMax
+dec_S = sig_short and not sig_long  and commun_ok and fi1b <= 0 and fi4b <= 0 and f15_S and jr_e >= -f_eMax
+gd_L  = fi1b >= gd_k * fi1t and fi4b >= gd_k * fi4t
+gd_S  = fi1b <= -gd_k * fi1t and fi4b <= -gd_k * fi4t
+
+// ══════════════════════════════════════════════════════════════
+// STRATÉGIE (ordres et niveaux de FIABLE) ET DESSINS DE FIABLE
+// ══════════════════════════════════════════════════════════════
+es = syminfo.root == "MES" or syminfo.root == "ES"
+nq = syminfo.root == "MNQ" or syminfo.root == "NQ"
+pv = es ? 5.0 : nq ? 2.0 : na      // $ par point et par micro
+ok_g = chart.is_heikinashi and (tf_2 or tf_15) and not na(pv)
+// trade de la stratégie (même suivi que tr_* dans FIABLE)
+var int   ps_dir  = 0       // sens de l'entrée envoyée ou de la position
+var bool  ps_fixe = false   // entrée remplie, niveaux recalés sur son prix
+var bool  ps_god  = false
+var float ps_dist = na
+var float ps_e    = na
+var float ps_st   = na
+var float ps_tp   = na
+var int   ps_bar  = na
+var int   ps_ct0  = 0       // trades terminés au moment de l'envoi
+// signal affiché, niveaux de l'alerte
+var int   al_dir = 0
+var float al_e   = na
+var float al_s   = na
+var float al_t   = na
+var int   al_t0  = na       // clôture de la bougie signal
+var int   al_lim = na       // heure de sortie
+var int   al_fin = 0        // 0 en cours, 1 stop, 2 objectif, 3 les deux dans la même bougie, 4 heure de sortie, 5 fin de fenêtre
+// dessins
+c_risk = #F44336
+c_gain = #4CAF50
+c_trt  = #787B86
+var array<box>  dr_boxes = array.new_box()
+var array<line> dr_lines = array.new_line()
+var box  dr_bR = na
+var box  dr_bT = na
+var line dr_lE = na
+
+// heure de sortie : 16 bougies, avancée à la fin de fenêtre (22h15 Paris) ou de séance (règle pf de FIABLE)
+f_sortie(int t) =>
+    zp = "Europe/Paris"
+    zc = "America/Chicago"
+    int s = t + x_tBar * timeframe.in_seconds() * 1000
+    fP = timestamp(zp, year(t, zp), month(t, zp), dayofmonth(t, zp), 22, 15)
+    fC = timestamp(zc, year(t, zc), month(t, zc), dayofmonth(t, zc), 15, tf_15 ? 45 : 58)
+    if fP > t
+        s := math.min(s, fP)
+    if fC > t
+        s := math.min(s, fC)
+    s
+
+// Fin du signal affiché, à chaque tick (bougies d'après le signal seulement)
+if al_dir != 0 and al_fin == 0 and time >= al_t0
+    tS = al_dir > 0 ? r_l <= al_s : r_h >= al_s
+    tT = al_dir > 0 ? r_h >= al_t : r_l <= al_t
+    al_fin := time >= al_lim ? 4 : tS and tT ? 3 : tS ? 1 : tT ? 2 : barstate.isconfirmed and fin_apres ? 5 : 0
+
+bool entree_L = false
+bool entree_S = false
+pos = strategy.position_size
+nCT = strategy.closedtrades
+// Le suivi tourne à chaque tick (les var repartent de la dernière clôture) ; les ORDRES, eux, ne partent
+// que sur bougie confirmée.
+// 1. entrée envoyée à la clôture précédente : remplie (y compris ouverte et fermée dans la même bougie) ?
+if ps_dir != 0 and not ps_fixe
+    if pos != 0 or nCT > ps_ct0
+        ps_e    := pos != 0 ? strategy.position_avg_price : strategy.closedtrades.entry_price(ps_ct0)
+        ps_bar  := pos != 0 ? strategy.opentrades.entry_bar_index(0) : strategy.closedtrades.entry_bar_index(ps_ct0)
+        ps_st   := ps_e - ps_dir * ps_dist
+        ps_tp   := ps_e + ps_dir * x_tpR * ps_dist
+        ps_fixe := true
+    else if barstate.isconfirmed
+        ps_dir := 0   // entrée non exécutée (ne devrait pas arriver)
+        box.delete(dr_bR)
+        box.delete(dr_bT)
+        line.delete(dr_lE)
+        dr_bR := na
+        dr_bT := na
+        dr_lE := na
+// la boîte suit le trade jusqu'à la bougie de sortie comprise
+if ps_dir != 0 and ps_fixe and not na(dr_bR)
+    box.set_right(dr_bR, bar_index)
+    box.set_right(dr_bT, bar_index)
+    line.set_x2(dr_lE, bar_index)
+// 2. trade terminé
+if ps_dir != 0 and ps_fixe and pos == 0
+    ps_dir  := 0
+    ps_fixe := false
+// 3. position ouverte : stop et objectif en prix absolus, puis sortie de fenêtre ou au temps
+if barstate.isconfirmed and pos != 0 and ps_dir != 0
+    strategy.exit(ps_dir > 0 ? "XL" : "XS", ps_dir > 0 ? "L" : "S", stop=ps_st, limit=ps_tp, comment_loss="Stop", comment_profit="Objectif")
+    if fin_apres
+        strategy.close_all(comment="Fin de séance")
+    else if bar_index - ps_bar + 1 >= x_tBar
+        strategy.close_all(comment="Temps (16 bougies)")
+libre = pos == 0 and ps_dir == 0
+// 4. à plat : nouvelle entrée, au marché, remplie à l'ouverture de la bougie suivante
+if ok_g and barstate.isconfirmed and libre and (dec_L or dec_S)
+    d = dec_L ? 1 : -1
+    ps_dir  := d
+    ps_fixe := false
+    ps_dist := x_atrK * r_atr
+    ps_god  := d > 0 ? gd_L : gd_S
+    ps_ct0  := nCT
+    strategy.entry(d > 0 ? "L" : "S", d > 0 ? strategy.long : strategy.short, qty=st_q, comment=(d > 0 ? "L" : "S") + (ps_god ? " GODLIKE" : " 56 seul"))
+    // bougie de remplissage : distances en ticks depuis le prix obtenu, comme FIABLE
+    strategy.exit(d > 0 ? "XL" : "XS", d > 0 ? "L" : "S", loss=math.max(1, math.round(ps_dist / syminfo.mintick)), profit=math.max(1, math.round(x_tpR * ps_dist / syminfo.mintick)), comment_loss="Stop", comment_profit="Objectif")
+    dr_bR := na
+    dr_bT := na
+    dr_lE := na
+    if ps_god
+        entree_L := d > 0
+        entree_S := d < 0
+        al_dir := d
+        al_e   := math.round_to_mintick(r_c)
+        al_s   := math.round_to_mintick(r_c - d * ps_dist)
+        al_t   := math.round_to_mintick(r_c + d * x_tpR * ps_dist)
+        al_t0  := time_close
+        al_lim := f_sortie(time_close)
+        al_fin := 0
+        if ds_box
+            dr_bR := box.new(bar_index, math.max(al_e, al_s), bar_index + 1, math.min(al_e, al_s), border_color=color.new(c_risk, 55), bgcolor=color.new(c_risk, 82))
+            dr_bT := box.new(bar_index, math.max(al_e, al_t), bar_index + 1, math.min(al_e, al_t), border_color=color.new(c_gain, 55), bgcolor=color.new(c_gain, 82))
+            dr_lE := line.new(bar_index, al_e, bar_index + 1, al_e, color=c_trt, style=line.style_dotted, width=1)
+            array.push(dr_boxes, dr_bR)
+            array.push(dr_boxes, dr_bT)
+            array.push(dr_lines, dr_lE)
+            while array.size(dr_lines) > ds_n
+                box.delete(array.shift(dr_boxes))
+                box.delete(array.shift(dr_boxes))
+                line.delete(array.shift(dr_lines))
+
+plotshape(ds_fle and entree_L, "Entrée long (signal)",  style=shape.triangleup,   location=location.belowbar, color=color.new(#00C853, 0), size=size.small, text="L", textcolor=color.new(#00C853, 0))
+plotshape(ds_fle and entree_S, "Entrée short (signal)", style=shape.triangledown, location=location.abovebar, color=color.new(#D50000, 0), size=size.small, text="S", textcolor=color.new(#D50000, 0))
+enPosL = ds_lig and pos != 0 and ps_dir != 0 and ps_fixe and ps_god
+plot(enPosL ? ps_e  : na, "Entrée", color=color.new(#2962FF, 0), style=plot.style_linebr, linewidth=2)
+plot(enPosL ? ps_st : na, "SL",     color=color.new(#FF1744, 0), style=plot.style_steplinebr, linewidth=3)
+plot(enPosL ? ps_tp : na, "TP",     color=color.new(#00C853, 0), style=plot.style_linebr, linewidth=3)
+
+// ══════════════════════════════════════════════════════════════
+// CRÉNEAU ET CE QUI MANQUE
+// ══════════════════════════════════════════════════════════════
+// 0 hors créneau, 1 principal, 2 à confirmer, 3 vendredi après 16h30, 4 férié ou séance raccourcie
+f_cren(int t) =>
+    m  = f_minParis(t)
+    dw = dayofweek(t, "Europe/Paris")
+    we = dw == dayofweek.saturday or dw == dayofweek.sunday
+    str.contains(jr_fer, str.format_time(t, "yyyy-MM-dd", "Europe/Paris")) ? 4 :
+         dw == dayofweek.friday and m >= 16 * 60 + 30 ? 3 :
+         not we and m >= 15 * 60 + 30 and m < 22 * 60 ? 1 :
+         not we and tf_2 and m >= 9 * 60 and m < 15 * 60 + 30 ? 2 : 0
+f_crTxt(int c) => c == 4 ? "FÉRIÉ OU SÉANCE RACCOURCIE" : c == 3 ? "VENDREDI APRÈS 16H30" : c == 1 ? "Créneau principal · 15h30-22h" : c == 2 ? "Créneau à confirmer · 9h-15h30" : "Hors créneau"
+f_crCol(int c) => c >= 3 ? k_bord : c == 1 ? k_vert : c == 2 ? k_oran : k_gris
+
+// vrais plus haut / plus bas de la bougie supérieure en cours (comme dans f_fiForming)
+f_ext(simple string tf) =>
+    var float h = na
+    var float l = na
+    if timeframe.change(tf) or na(h)
+        h := r_h
+        l := r_l
+    else
+        h := math.max(h, r_h)
+        l := math.min(l, r_l)
+    [h, l]
+[x1h, x1l] = f_ext("60")
+[x4h, x4l] = f_ext("240")
+// points de prix qui manquent pour GODLIKE (0 = atteint) : 1/4 de corps par point jusqu'à l'extrême, 1/2 au-delà
+f_pts(int d, float corps, float atrF, float h, float l) =>
+    m = gd_k * atrF - d * corps
+    place = d > 0 ? h - r_c : r_c - l
+    x = m <= 0 ? 0.0 : 4 * m <= place ? 4 * m : place + 2 * (m - place / 4)
+    math.ceil(x / syminfo.mintick - 1e-6) * syminfo.mintick
+f_aj(string a, string b) => a == "" ? b : a + "\n" + b
+f_manque(int d) =>
+    lg = d > 0
+    x1 = f_pts(d, fi1b, fi1t, x1h, x1l)
+    x4 = f_pts(d, fi4b, fi4t, x4h, x4l)
+    sg = lg ? "+" : "−"
+    string s = ""
+    if lg ? sig_short : sig_long
+        s := f_aj(s, "signal inverse présent")
+    else if not (lg ? sig_long : sig_short)
+        s := f_aj(s, "le signal")
+    if na(x1) or x1 > 0
+        s := f_aj(s, "1 h : " + (na(x1) ? "—" : sg + str.tostring(x1, format.mintick) + " pts"))
+    if na(x4) or x4 > 0
+        s := f_aj(s, "4 h : " + (na(x4) ? "—" : sg + str.tostring(x4, format.mintick) + " pts"))
+    if not (lg ? f15_L : f15_S)
+        s := f_aj(s, "15 min dans l'autre sens")
+    if na(jr_e) or (lg ? jr_e > f_eMax : jr_e < -f_eMax)
+        s := f_aj(s, "trop loin de l'EMA50")
+    if not commun_ok
+        s := f_aj(s, "horaires")
+    if not libre
+        s := f_aj(s, "trade simulé en cours")
+    s == "" ? "rien, si la bougie ferme ainsi" : s
+mqL = f_manque(1)
+mqS = f_manque(-1)
+
+// ══════════════════════════════════════════════════════════════
+// TABLEAU
+// ══════════════════════════════════════════════════════════════
+f_px(float v) => str.tostring(v, format.mintick)
+f_h(int t) => str.format_time(t, "HH:mm", "Europe/Paris")
+f_duree(int ms) =>
+    s = math.max(0, int(ms / 1000))
+    h = int(math.floor(s / 3600))
+    m = int(math.floor(s % 3600 / 60))
+    h > 0 ? str.tostring(h) + " h " + str.tostring(m, "00") : str.tostring(m) + " min " + str.tostring(s % 60, "00")
+f_risk1(float p) => (p - al_s) * al_dir * pv      // risque d'un micro au prix p
+f_q(float p) =>
+    r1 = f_risk1(p)
+    r1 > 0 ? math.min(int(math.floor(ai_risk / r1)), ai_qmax) : 0
+f_qTxt(float p) =>
+    n  = f_q(p)
+    r1 = f_risk1(p)
+    n > 0 ? str.tostring(n) + (n > 1 ? " micros · " : " micro · ") + str.tostring(n * r1, "#") + " $" : "1 micro = " + str.tostring(r1, "#") + " $"
+// contexte d'une bougie supérieure en cours : sens, et GODLIKE si le corps suffit
+f_ctx(float b, float a) => na(b) ? "—" : (b > 0 ? "LONG" : "SHORT") + (math.abs(b) >= gd_k * a ? " · GODLIKE" : " · faible")
+
+p_tb = ai_pos == "Top Center" ? position.top_center : ai_pos == "Top Right" ? position.top_right : ai_pos == "Middle Right" ? position.middle_right : ai_pos == "Bottom Right" ? position.bottom_right : ai_pos == "Top Left" ? position.top_left : position.bottom_left
+sz   = ai_sz == "Petit" ? size.small : ai_sz == "Normal" ? size.normal : size.large
+szG  = ai_sz == "Petit" ? size.normal : ai_sz == "Normal" ? size.large : size.huge
+var table tb = table.new(p_tb, 2, 14, bgcolor=k_fond, border_width=1, border_color=color.new(k_or, 70), frame_width=1, frame_color=k_or)
+f_l(int r, string a, string v, color c) =>
+    table.cell(tb, 0, r, a, text_color=k_or, text_size=sz, text_halign=text.align_left, text_valign=text.align_top)
+    table.cell(tb, 1, r, v, text_color=c, text_size=sz, text_halign=text.align_right)
+f_titre(int r, string a, color c, color fond, string taille) =>
+    table.cell(tb, 0, r, a, text_color=c, text_size=taille, bgcolor=fond)
+
+if barstate.isfirst and ai_tab
+    table.merge_cells(tb, 0, 0, 1, 0)
+    table.merge_cells(tb, 0, 1, 1, 1)
+    table.merge_cells(tb, 0, 2, 1, 2)
+if barstate.islast and ai_tab
+    table.clear(tb, 0, 3, 1, 13)
+    maj   = str.format_time(timenow, "HH:mm:ss", "Europe/Paris")
+    titre = "A.R.G.O.S  ·  " + syminfo.root + (tf_2 ? "  ·  2 min F15 b" : tf_15 ? "  ·  15 min" : "")
+    if not ok_g
+        f_titre(0, titre, k_or, k_fond, sz)
+        f_titre(1, not chart.is_heikinashi ? "Passe le graphique en Heikin Ashi" : na(pv) ? "ARGOS ne marche que sur MNQ et MES" : "ARGOS ne marche qu'en 2 min et en 15 min", k_txt, k_bord, sz)
+        f_titre(2, "Rien n'est calculé ici", k_txt, k_fond, sz)
+    else
+        cr     = f_cren(timenow)
+        fin    = al_dir == 0 ? 0 : al_fin != 0 ? al_fin : timenow >= al_lim ? 4 : 0
+        r15    = time("15") + 900000 - timenow
+        t15    = (na(fi15b) ? "—" : fi15b > 0 ? "LONG" : "SHORT") + (r15 > 0 ? " · en cours, " + f_duree(r15) : " · finie")
+        int  n = 3
+        if al_dir != 0 and fin == 0
+            // ─── signal en cours ───
+            dS    = (r_c - al_s) * al_dir
+            dT    = (al_t - r_c) * al_dir
+            rr    = dS > 0 ? dT / dS : na
+            rrOk  = not na(rr) and rr >= ai_rr
+            cr0   = f_cren(al_t0)
+            crOk  = (cr == 1 or cr == 2) and (cr0 == 1 or cr0 == 2)
+            entre = rrOk and crOk
+            // limite arrondie du côté qui garde RR ≥ minimum : vers le bas en long, vers le haut en short
+            lim0  = (al_t + ai_rr * al_s) / (1 + ai_rr) / syminfo.mintick
+            lim   = (al_dir > 0 ? math.floor(lim0 + 1e-6) : math.ceil(lim0 - 1e-6)) * syminfo.mintick
+            f_titre(0, titre + "  ·  signal " + f_h(al_t0), k_or, k_fond, sz)
+            f_titre(1, entre ? "ENTRE" : cr >= 3 ? "LAISSE · jour ou heure à éviter" : not crOk ? "LAISSE · hors créneau" : "LAISSE · RR trop faible", k_txt, entre ? k_vert : k_bord, szG)
+            f_titre(2, (al_dir > 0 ? "LONG" : "SHORT") + "  ·  " + f_qTxt(r_c), k_txt, f_q(r_c) == 0 ? k_oran : k_fond, szG)
+            f_l(3, "Stop", f_px(al_s), k_txt)
+            f_l(4, "Objectif", f_px(al_t), k_txt)
+            f_l(5, "RR maintenant", str.tostring(rr, "0.00") + " (min " + str.tostring(ai_rr, "0.00") + ")", k_txt)
+            f_l(6, "Prix limite", (al_dir > 0 ? "achat ≤ " : "vente ≥ ") + f_px(lim), k_txt)
+            f_l(7, "Temps restant", f_duree(al_lim - timenow) + " (sortie " + f_h(al_lim) + ")", k_txt)
+            f_l(8, "Créneau", f_crTxt(cr), k_txt)
+            table.cell_set_bgcolor(tb, 1, 8, f_crCol(cr))
+            n := 9
+        else
+            // ─── attente ───
+            f_titre(0, titre, k_or, k_fond, sz)
+            f_titre(1, f_crTxt(cr), k_txt, f_crCol(cr), sz)
+            rb = time_close - timenow
+            f_titre(2, "En attente · " + (rb > 0 ? "provisoire, clôture dans " + f_duree(rb) : "bougie finie"), k_txt, k_fond, sz)
+            f_l(3, "1 h", f_ctx(fi1b, fi1t), k_txt)
+            f_l(4, "4 h", f_ctx(fi4b, fi4t), k_txt)
+            f_l(5, "Manque pour LONG", mqL, k_txt)
+            f_l(6, "Manque pour SHORT", mqS, k_txt)
+            n := 7
+            if al_dir != 0
+                f_l(n, "Dernier signal", (al_dir > 0 ? "LONG " : "SHORT ") + str.format_time(al_t0, "dd/MM HH:mm", "Europe/Paris") + " · " + (fin == 1 ? "stop" : fin == 2 ? "objectif" : fin == 3 ? "stop ou objectif, ordre inconnu" : fin == 4 ? "heure de sortie" : "fin de fenêtre"), k_txt)
+                n += 1
+        f_l(n, "15 min", t15, k_txt)
+        n += 1
+        if jr_resOn
+            jour = str.format_time(jr_dat, "yyyy-MM-dd", "Europe/Paris") == str.format_time(timenow, "yyyy-MM-dd", "Europe/Paris")
+            f_l(n, "Résultat du jour", jour ? (jr_res > 0 ? "+" : "") + str.tostring(jr_res, "#.##") + " $" : "à saisir", k_txt)
+            n += 1
+        f_l(n, "Calculé à", maj, color.new(k_txt, 40))
