@@ -26,8 +26,9 @@
 //    un moment différent.
 // 5. DESSINS : boîtes, lignes et flèches de FIABLE, mêmes formes et couleurs, GODLIKE seulement.
 //    Position SIMULÉE, pas le compte Apex. Prix réels du contrat, donc décalés des bougies Heikin Ashi.
-//    Les libellés « S 2 · GODLIKE » et « Obj S +2 » sont les marques de trades de TradingView (textes de FIABLE) :
-//    elles se coupent dans Style > Trades sur le graphique.
+//    Les textes « S 2 · GODLIKE » et « Obj S +2 » sont dessinés par ARGOS, car les marques natives de TradingView
+//    ne s'affichaient pas chez Jeremy. Si elles reviennent, en double : couper « Textes des trades » ici, ou
+//    « Trades sur le graphique » dans Style.
 // 5 bis. ORDRES : tous envoyés à la clôture d'une bougie (barstate.isconfirmed) ; entrée et sortie au temps
 //    remplies à l'ouverture suivante, vrais prix, frais et glissement de FIABLE. calc_on_every_tick ne sert
 //    qu'au tableau en direct. En direct, stop et objectif se remplissent dans l'ordre réel des échanges ;
@@ -43,7 +44,7 @@ strategy("A.R.G.O.S", shorttitle="ARGOS", overlay=true,
      margin_long=5, margin_short=5,
      process_orders_on_close=false, calc_on_every_tick=true, calc_on_order_fills=false,
      fill_orders_on_standard_ohlc=true,
-     max_lines_count=500, max_boxes_count=500)
+     max_lines_count=500, max_boxes_count=500, max_labels_count=250)
 
 grp_ai = "Trade"
 ai_risk = input.float(200, "Risque par trade ($)", group=grp_ai, minval=10, step=10)
@@ -78,6 +79,8 @@ k_vert = input.color(#1F4D3A, "ENTRE et créneau principal", group=grp_st)
 k_bord = input.color(#6B1F2B, "LAISSE et alertes", group=grp_st)
 k_oran = input.color(#A8672F, "Créneau testing", group=grp_st)
 k_gris = input.color(#3A4356, "Hors créneau", group=grp_st)
+// déclaré en dernier : un réglage inséré au milieu peut décaler ceux déjà enregistrés sur le graphique
+ds_txt = input.bool(true, "Textes des trades", group=grp_ds, tooltip="« S 2 · GODLIKE » à l'entrée, « Obj S +2 » à la sortie. À couper si les marques de TradingView s'affichent aussi.")
 
 // ─── Préréglage 56 et réglages par défaut de FIABLE, en dur ───
 e_sigOn  = true
@@ -535,6 +538,12 @@ var array<line> dr_lines = array.new_line()
 var box  dr_bR = na
 var box  dr_bT = na
 var line dr_lE = na
+var array<label> dr_txE = array.new_label()   // textes d'entrée
+var array<label> dr_txS = array.new_label()   // textes de sortie
+var label dr_tE = na
+// texte foncé sans fond, hors de la boîte : haut = au-dessus du prix y, sinon en dessous
+f_texte(int x, float y, string t, bool haut) =>
+    label.new(x, y, t, style=haut ? label.style_label_down : label.style_label_up, color=color.new(color.white, 100), textcolor=#1F2937, size=size.small)
 
 // heure de sortie : 16 bougies, avancée à la fin de fenêtre (22h15 Paris) ou de séance (règle pf de FIABLE)
 f_sortie(int t) =>
@@ -574,9 +583,11 @@ if ps_dir != 0 and not ps_fixe
         box.delete(dr_bR)
         box.delete(dr_bT)
         line.delete(dr_lE)
+        label.delete(dr_tE)
         dr_bR := na
         dr_bT := na
         dr_lE := na
+        dr_tE := na
 // la boîte suit le trade jusqu'à la bougie de sortie comprise
 if ps_dir != 0 and ps_fixe and not na(dr_bR)
     box.set_right(dr_bR, bar_index)
@@ -584,6 +595,11 @@ if ps_dir != 0 and ps_fixe and not na(dr_bR)
     line.set_x2(dr_lE, bar_index)
 // 2. trade terminé
 if ps_dir != 0 and ps_fixe and pos == 0
+    // texte de sortie du côté de l'objectif : sous la boîte en short, au-dessus en long (al_t est encore celui de ce trade)
+    if ds_txt and ps_god and nCT > ps_ct0
+        cm = strategy.closedtrades.exit_comment(ps_ct0)
+        tx = na(cm) or cm == "" ? "Sortie" : str.startswith(cm, "Temps") ? "Temps" : cm
+        array.push(dr_txS, f_texte(strategy.closedtrades.exit_bar_index(ps_ct0), al_t, tx + (ps_dir > 0 ? " -" : " +") + str.tostring(st_q), ps_dir > 0))
     ps_dir  := 0
     ps_fixe := false
 // 3. position ouverte : stop et objectif en prix absolus, puis sortie de fenêtre ou au temps
@@ -608,6 +624,7 @@ if ok_g and barstate.isconfirmed and libre and (dec_L or dec_S)
     dr_bR := na
     dr_bT := na
     dr_lE := na
+    dr_tE := na
     if ps_god
         entree_L := d > 0
         entree_S := d < 0
@@ -629,6 +646,14 @@ if ok_g and barstate.isconfirmed and libre and (dec_L or dec_S)
                 box.delete(array.shift(dr_boxes))
                 box.delete(array.shift(dr_boxes))
                 line.delete(array.shift(dr_lines))
+        if ds_txt
+            // texte d'entrée du côté du stop : au-dessus de la boîte en short, dessous en long
+            dr_tE := f_texte(bar_index, al_s, (d > 0 ? "L " : "S ") + str.tostring(st_q) + " · GODLIKE", d < 0)
+            array.push(dr_txE, dr_tE)
+            while array.size(dr_txE) > ds_n
+                label.delete(array.shift(dr_txE))
+            while array.size(dr_txS) > ds_n - 1
+                label.delete(array.shift(dr_txS))
 
 plotshape(ds_fle and entree_L, "Entrée long (signal)",  style=shape.triangleup,   location=location.belowbar, color=color.new(#00C853, 0), size=size.small, text="L", textcolor=#14532D)
 plotshape(ds_fle and entree_S, "Entrée short (signal)", style=shape.triangledown, location=location.abovebar, color=color.new(#D50000, 0), size=size.small, text="S", textcolor=#6B1F2B)
