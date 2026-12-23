@@ -21,6 +21,8 @@
 //    Trades du testeur : textes natifs de TradingView, résultat en $ écrit dans la boîte.
 // 6. TABLEAU PRINCIPAL : celui d'ARGOS V1, lecture D, GODLIKE du flux principal, jour et nuit.
 //    TABLEAU RÉSULTATS : moteur interne, trades terminés, pour 1 micro, frais compris.
+//    Ligne « Risque » : plafond en $ selon le mode et l'unité de temps, moitié (une seule fois) si l'autre indice est
+//    ouvert ou si la marge restante passe sous 1 250 $. Il ne règle que les micros affichés, jamais le testeur.
 // 7. FÉRIÉS : liste écrite à la main dans les réglages, à revoir chaque année sur le site du CME.
 // ══════════════════════════════════════════════════════════════
 strategy("A.R.G.O.S V2", shorttitle="ARGOS V2", overlay=true, behind_chart=false,
@@ -34,7 +36,7 @@ strategy("A.R.G.O.S V2", shorttitle="ARGOS V2", overlay=true, behind_chart=false
      max_lines_count=500, max_boxes_count=500, max_labels_count=500)
 
 grp_ai = "Trade"
-ai_risk = input.float(200, "Risque par trade ($)", group=grp_ai, minval=10, step=10)
+ai_risk = input.float(200, "Risque par trade ($)", group=grp_ai, minval=10, step=10, tooltip="Montant du mode Libre, et du 5 min dans tous les modes.")
 ai_rr   = input.float(0.50, "RR minimum", group=grp_ai, minval=0.05, step=0.05)
 ai_qmax = input.int(60, "Micros maximum", group=grp_ai, minval=1, tooltip="60 = maximum du compte Apex 50k.")
 st_q    = input.int(2, "Contrats dans le testeur", group=grp_ai, minval=1, tooltip="2 comme la 5669. Sans effet sur les tableaux.")
@@ -76,6 +78,11 @@ te_lec = input.string("Comme les alertes", "Historique du testeur", group=grp_te
 grp_rs = "Tableau Résultats"
 rs_tab = input.bool(true, "Afficher les résultats", group=grp_rs)
 rs_pos = input.string("Middle Left", "Position des résultats", group=grp_rs, options=["Middle Left", "Top Left", "Bottom Left", "Bottom Center", "Middle Right", "Bottom Right"], tooltip="Pas la même que le tableau principal : TradingView n'en montre qu'un par place.")
+
+// Risque (déclarés en dernier : les réglages déjà enregistrés sur un graphique ne se décalent pas)
+rk_mode = input.string("Libre", "Mode", group=grp_ai, options=["Évaluation", "Funded", "Libre"], tooltip="Évaluation : 400 $ en 2 min, 700 $ en 15 min. Funded : 300 $ et 600 $. Libre : le réglage « Risque par trade ».")
+rk_marge = input.float(2000, "Marge restante avant la perte max ($)", group=grp_ai, minval=0, step=50, tooltip="À mettre à jour à la main. Sous 1 250 $, le risque est divisé par deux en Évaluation et en Funded.")
+rk_autre = input.bool(false, "L'autre indice est ouvert", group=grp_ai, tooltip="À cocher quand tu as déjà un trade du même flux ouvert sur l'autre indice (MES si tu es sur MNQ, et l'inverse) : risque divisé par deux. À décocher quand il est fini. Deux signaux à la même minute : MNQ à plein risque, coche seulement sur MES.")
 
 // ─── Préréglage 56 et réglages par défaut de FIABLE, en dur ───
 e_sigOn  = true
@@ -844,10 +851,18 @@ f_duree(int ms) =>
     h = int(math.floor(s / 3600))
     m = int(math.floor(s % 3600 / 60))
     h > 0 ? str.tostring(h) + " h " + str.tostring(m, "00") : str.tostring(m) + " min " + str.tostring(s % 60, "00")
+// plafond par trade : une seule moitié, même si les deux raisons sont là. 5 min : montant Libre, sans moitié
+rk_libre = rk_mode == "Libre" or tf_5
+rk_base  = rk_libre ? ai_risk : rk_mode == "Évaluation" ? (tf_2 ? 400.0 : 700.0) : (tf_2 ? 300.0 : 600.0)
+rk_2e    = rk_autre and not tf_5
+rk_sl    = not rk_libre and rk_marge < 1250
+rk_max   = rk_2e or rk_sl ? rk_base / 2 : rk_base
+rk_nom   = es ? "MNQ" : "MES"
+rk_txt   = (rk_2e and rk_sl ? rk_nom + " ouvert et après SL" : rk_2e ? "2e trade, " + rk_nom + " ouvert" : rk_sl ? "Réduit après SL" : rk_libre ? "Libre" : rk_mode) + " · " + str.tostring(rk_max, "#") + " $"
 f_risk1(float p) => (p - al_s) * al_dir * pv      // risque d'un micro au prix p
 f_q(float p) =>
     r1 = f_risk1(p)
-    r1 > 0 ? math.min(int(math.floor(ai_risk / r1)), ai_qmax) : 0
+    r1 > 0 ? math.min(int(math.floor(rk_max / r1)), ai_qmax) : 0
 f_qTxt(float p) =>
     n  = f_q(p)
     r1 = f_risk1(p)
@@ -888,21 +903,23 @@ if barstate.islast and ai_tab
             rrOk  = not na(rr) and rr >= ai_rr
             cr0   = f_cren(al_t0)
             crOk  = (cr == 1 or cr == 2) and (cr0 == 1 or cr0 == 2)
-            entre = rrOk and crOk
+            gros  = f_risk1(r_c) > rk_max      // même 1 micro dépasse le plafond
+            entre = rrOk and crOk and not gros
             // limite arrondie du côté qui garde RR ≥ minimum : vers le bas en long, vers le haut en short
             lim0  = (al_t + ai_rr * al_s) / (1 + ai_rr) / syminfo.mintick
             lim   = (al_dir > 0 ? math.floor(lim0 + 1e-6) : math.ceil(lim0 - 1e-6)) * syminfo.mintick
             f_titre(0, titre + "  ·  signal " + f_h(al_t0), k_or, k_fond, sz)
-            f_titre(1, tf_5 ? "POUR INFORMATION" : entre ? "ENTRE" : cr >= 3 ? "LAISSE · jour ou heure à éviter" : not crOk ? "LAISSE · hors créneau" : "LAISSE · RR trop faible", k_txt, tf_5 ? k_gris : entre ? k_vert : k_bord, szG)
+            f_titre(1, tf_5 ? "POUR INFORMATION" : entre ? "ENTRE" : gros ? "LAISSE · risque trop grand" : cr >= 3 ? "LAISSE · jour ou heure à éviter" : not crOk ? "LAISSE · hors créneau" : "LAISSE · RR trop faible", k_txt, tf_5 ? k_gris : entre ? k_vert : k_bord, szG)
             f_titre(2, (al_dir > 0 ? "LONG" : "SHORT") + "  ·  " + f_qTxt(r_c), k_txt, f_q(r_c) == 0 ? k_oran : k_fond, szG)
-            f_l(3, "Stop", f_px(al_s), k_txt)
-            f_l(4, "Objectif", f_px(al_t), k_txt)
-            f_l(5, "RR maintenant", str.tostring(rr, "0.00") + " (min " + str.tostring(ai_rr, "0.00") + ")", k_txt)
-            f_l(6, "Prix limite", (al_dir > 0 ? "achat ≤ " : "vente ≥ ") + f_px(lim), k_txt)
-            f_l(7, "Temps restant", f_duree(al_lim - timenow) + " (sortie " + f_h(al_lim) + ")", k_txt)
-            f_l(8, "Créneau", f_crTxt(cr), k_txt)
-            table.cell_set_bgcolor(tb, 1, 8, f_crCol(cr))
-            n := 9
+            f_l(3, "Risque", rk_txt, k_txt)
+            f_l(4, "Stop", f_px(al_s), k_txt)
+            f_l(5, "Objectif", f_px(al_t), k_txt)
+            f_l(6, "RR maintenant", str.tostring(rr, "0.00") + " (min " + str.tostring(ai_rr, "0.00") + ")", k_txt)
+            f_l(7, "Prix limite", (al_dir > 0 ? "achat ≤ " : "vente ≥ ") + f_px(lim), k_txt)
+            f_l(8, "Temps restant", f_duree(al_lim - timenow) + " (sortie " + f_h(al_lim) + ")", k_txt)
+            f_l(9, "Créneau", f_crTxt(cr), k_txt)
+            table.cell_set_bgcolor(tb, 1, 9, f_crCol(cr))
+            n := 10
         else
             // ─── pas de signal en cours : mêmes lignes, dernier signal GODLIKE gardé en atténué, bandeau toujours gris ───
             vu   = al_dir != 0
@@ -910,14 +927,15 @@ if barstate.islast and ai_tab
             f_titre(0, titre + "  ·  signal " + (vu ? (f_j(al_t0) == f_j(timenow) ? "" : f_j(al_t0) + " ") + f_h(al_t0) : "–"), k_or, k_fond, sz)
             f_titre(1, not vu ? "EN ATTENTE" : "TERMINÉ · " + (fin == 1 ? "stop touché" : fin == 2 ? "objectif touché" : fin == 3 ? "stop ou objectif touché" : fin == 4 ? "heure de sortie" : "fin de fenêtre"), k_txt, k_gris, szG)
             f_titre(2, not vu ? "–" : al_dir > 0 ? "LONG" : "SHORT", pale, k_fond, szG)
-            f_l(3, "Stop", vu ? f_px(al_s) : "–", pale)
-            f_l(4, "Objectif", vu ? f_px(al_t) : "–", pale)
-            f_l(5, "RR maintenant", "–", pale)
-            f_l(6, "Prix limite", "–", pale)
-            f_l(7, "Temps restant", "–", pale)
-            f_l(8, "Créneau", f_crTxt(cr), k_txt)
-            table.cell_set_bgcolor(tb, 1, 8, f_crCol(cr))
-            n := 9
+            f_l(3, "Risque", rk_txt, k_txt)
+            f_l(4, "Stop", vu ? f_px(al_s) : "–", pale)
+            f_l(5, "Objectif", vu ? f_px(al_t) : "–", pale)
+            f_l(6, "RR maintenant", "–", pale)
+            f_l(7, "Prix limite", "–", pale)
+            f_l(8, "Temps restant", "–", pale)
+            f_l(9, "Créneau", f_crTxt(cr), k_txt)
+            table.cell_set_bgcolor(tb, 1, 9, f_crCol(cr))
+            n := 10
         if jr_resOn
             jour = str.format_time(jr_dat, "yyyy-MM-dd", "Europe/Paris") == str.format_time(timenow, "yyyy-MM-dd", "Europe/Paris")
             f_l(n, "Résultat du jour", jour ? (jr_res > 0 ? "+" : "") + str.tostring(jr_res, "#.##") + " $" : "à saisir", k_txt)
