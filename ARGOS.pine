@@ -751,24 +751,20 @@ if barstate.islast and ai_tab
             cr0   = f_cren(al_t0)
             crOk  = (cr == 1 or cr == 2) and (cr0 == 1 or cr0 == 2)
             entre = rrOk and crOk
+            // limite arrondie du côté qui garde RR ≥ minimum : vers le bas en long, vers le haut en short
+            lim0  = (al_t + ai_rr * al_s) / (1 + ai_rr) / syminfo.mintick
+            lim   = (al_dir > 0 ? math.floor(lim0 + 1e-6) : math.ceil(lim0 - 1e-6)) * syminfo.mintick
             f_titre(0, titre + "  ·  signal " + f_h(al_t0), k_or, k_fond, sz)
             f_titre(1, entre ? "ENTRE" : cr >= 3 ? "LAISSE · jour ou heure à éviter" : not crOk ? "LAISSE · hors créneau" : "LAISSE · RR trop faible", k_txt, entre ? k_vert : k_bord, szG)
             f_titre(2, (al_dir > 0 ? "LONG" : "SHORT") + "  ·  " + f_qTxt(r_c), k_txt, f_q(r_c) == 0 ? k_oran : k_fond, szG)
             f_l(3, "Stop", f_px(al_s), k_txt)
             f_l(4, "Objectif", f_px(al_t), k_txt)
             f_l(5, "RR maintenant", str.tostring(rr, "0.00") + " (min " + str.tostring(ai_rr, "0.00") + ")", k_txt)
-            n := 6
-            if not tf_2
-                // limite arrondie du côté qui garde RR ≥ minimum : vers le bas en long, vers le haut en short
-                lim0 = (al_t + ai_rr * al_s) / (1 + ai_rr) / syminfo.mintick
-                lim  = (al_dir > 0 ? math.floor(lim0 + 1e-6) : math.ceil(lim0 - 1e-6)) * syminfo.mintick
-                f_l(n, "Prix limite", (al_dir > 0 ? "achat ≤ " : "vente ≥ ") + f_px(lim), k_txt)
-                n += 1
-            f_l(n, "Temps restant", f_duree(al_lim - timenow) + " (sortie " + f_h(al_lim) + ")", k_txt)
-            n += 1
-            f_l(n, "Créneau", f_crTxt(cr), k_txt)
-            table.cell_set_bgcolor(tb, 1, n, f_crCol(cr))
-            n += 1
+            f_l(6, "Prix limite", (al_dir > 0 ? "achat ≤ " : "vente ≥ ") + f_px(lim), k_txt)
+            f_l(7, "Temps restant", f_duree(al_lim - timenow) + " (sortie " + f_h(al_lim) + ")", k_txt)
+            f_l(8, "Créneau", f_crTxt(cr), k_txt)
+            table.cell_set_bgcolor(tb, 1, 8, f_crCol(cr))
+            n := 9
         else
             // ─── attente ───
             f_titre(0, titre, k_or, k_fond, sz)
@@ -780,7 +776,7 @@ if barstate.islast and ai_tab
             f_l(5, "Manque pour LONG", f_manque(1), k_txt)
             f_l(6, "Manque pour SHORT", f_manque(-1), k_txt)
             n := 7
-            if al_dir != 0 and tf_2
+            if al_dir != 0
                 f_l(n, "Dernier signal", (al_dir > 0 ? "LONG " : "SHORT ") + str.format_time(al_t0, "dd/MM HH:mm", "Europe/Paris") + " · " + (fin == 1 ? "stop" : fin == 2 ? "objectif" : fin == 3 ? "stop ou objectif, ordre inconnu" : fin == 4 ? "heure de sortie" : "fin de fenêtre"), k_txt)
                 n += 1
         f_l(n, "15 min", t15, k_txt)
