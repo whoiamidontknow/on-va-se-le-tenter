@@ -25,7 +25,8 @@
 //    un moment différent.
 // 5. DESSINS : boîtes, lignes et flèches de FIABLE, mêmes formes et couleurs, GODLIKE seulement.
 //    Position SIMULÉE, pas le compte Apex. Prix réels du contrat, donc décalés des bougies Heikin Ashi.
-//    (TradingView ajoute ses propres marques de trades : réglage Style > Trades sur le graphique.)
+//    Les libellés « S 2 · GODLIKE » et « Obj S +2 » sont les marques de trades de TradingView (textes de FIABLE) :
+//    elles se coupent dans Style > Trades sur le graphique.
 // 5 bis. ORDRES : tous envoyés à la clôture d'une bougie (barstate.isconfirmed) ; entrée et sortie au temps
 //    remplies à l'ouverture suivante, vrais prix, frais et glissement de FIABLE. calc_on_every_tick ne sert
 //    qu'au tableau en direct. En direct, stop et objectif se remplissent dans l'ordre réel des échanges ;
@@ -584,7 +585,7 @@ if ps_dir != 0 and ps_fixe and pos == 0
     ps_fixe := false
 // 3. position ouverte : stop et objectif en prix absolus, puis sortie de fenêtre ou au temps
 if barstate.isconfirmed and pos != 0 and ps_dir != 0
-    strategy.exit(ps_dir > 0 ? "XL" : "XS", ps_dir > 0 ? "L" : "S", stop=ps_st, limit=ps_tp, comment_loss="Stop", comment_profit="Objectif")
+    strategy.exit(ps_dir > 0 ? "XL" : "XS", ps_dir > 0 ? "L" : "S", stop=ps_st, limit=ps_tp, comment_loss=ps_dir > 0 ? "Stop L" : "Stop S", comment_profit=ps_dir > 0 ? "Obj L" : "Obj S")
     if fin_apres
         strategy.close_all(comment="Fin de séance")
     else if bar_index - ps_bar + 1 >= x_tBar
@@ -598,9 +599,9 @@ if ok_g and barstate.isconfirmed and libre and (dec_L or dec_S)
     ps_dist := x_atrK * r_atr
     ps_god  := d > 0 ? gd_L : gd_S
     ps_ct0  := nCT
-    strategy.entry(d > 0 ? "L" : "S", d > 0 ? strategy.long : strategy.short, qty=st_q, comment=(d > 0 ? "L" : "S") + (ps_god ? " GODLIKE" : " 56 seul"))
+    strategy.entry(d > 0 ? "L" : "S", d > 0 ? strategy.long : strategy.short, qty=st_q, comment=(d > 0 ? "L " : "S ") + str.tostring(st_q) + (ps_god ? " · GODLIKE" : " · 56 seul"))
     // bougie de remplissage : distances en ticks depuis le prix obtenu, comme FIABLE
-    strategy.exit(d > 0 ? "XL" : "XS", d > 0 ? "L" : "S", loss=math.max(1, math.round(ps_dist / syminfo.mintick)), profit=math.max(1, math.round(x_tpR * ps_dist / syminfo.mintick)), comment_loss="Stop", comment_profit="Objectif")
+    strategy.exit(d > 0 ? "XL" : "XS", d > 0 ? "L" : "S", loss=math.max(1, math.round(ps_dist / syminfo.mintick)), profit=math.max(1, math.round(x_tpR * ps_dist / syminfo.mintick)), comment_loss=d > 0 ? "Stop L" : "Stop S", comment_profit=d > 0 ? "Obj L" : "Obj S")
     dr_bR := na
     dr_bT := na
     dr_lE := na
@@ -626,8 +627,8 @@ if ok_g and barstate.isconfirmed and libre and (dec_L or dec_S)
                 box.delete(array.shift(dr_boxes))
                 line.delete(array.shift(dr_lines))
 
-plotshape(ds_fle and entree_L, "Entrée long (signal)",  style=shape.triangleup,   location=location.belowbar, color=color.new(#00C853, 0), size=size.small, text="L", textcolor=color.new(#00C853, 0))
-plotshape(ds_fle and entree_S, "Entrée short (signal)", style=shape.triangledown, location=location.abovebar, color=color.new(#D50000, 0), size=size.small, text="S", textcolor=color.new(#D50000, 0))
+plotshape(ds_fle and entree_L, "Entrée long (signal)",  style=shape.triangleup,   location=location.belowbar, color=color.new(#00C853, 0), size=size.small, text="L", textcolor=#14532D)
+plotshape(ds_fle and entree_S, "Entrée short (signal)", style=shape.triangledown, location=location.abovebar, color=color.new(#D50000, 0), size=size.small, text="S", textcolor=#6B1F2B)
 enPosL = ds_lig and pos != 0 and ps_dir != 0 and ps_fixe and ps_god
 plot(enPosL ? ps_e  : na, "Entrée", color=color.new(#2962FF, 0), style=plot.style_linebr, linewidth=2)
 plot(enPosL ? ps_st : na, "SL",     color=color.new(#FF1744, 0), style=plot.style_steplinebr, linewidth=3)
@@ -691,8 +692,6 @@ f_manque(int d) =>
     if not libre
         s := f_aj(s, "trade simulé en cours")
     s == "" ? "rien, si la bougie ferme ainsi" : s
-mqL = f_manque(1)
-mqS = f_manque(-1)
 
 // ══════════════════════════════════════════════════════════════
 // TABLEAU
@@ -718,7 +717,7 @@ f_ctx(float b, float a) => na(b) ? "—" : (b > 0 ? "LONG" : "SHORT") + (math.ab
 p_tb = ai_pos == "Top Center" ? position.top_center : ai_pos == "Top Right" ? position.top_right : ai_pos == "Middle Right" ? position.middle_right : ai_pos == "Bottom Right" ? position.bottom_right : ai_pos == "Top Left" ? position.top_left : position.bottom_left
 sz   = ai_sz == "Petit" ? size.small : ai_sz == "Normal" ? size.normal : size.large
 szG  = ai_sz == "Petit" ? size.normal : ai_sz == "Normal" ? size.large : size.huge
-var table tb = table.new(p_tb, 2, 14, bgcolor=k_fond, border_width=1, border_color=color.new(k_or, 70), frame_width=1, frame_color=k_or)
+var table tb = table.new(p_tb, 2, 14, bgcolor=k_fond, border_width=1, border_color=color.from_gradient(30, 0, 100, k_fond, k_or), frame_width=1, frame_color=k_or)
 f_l(int r, string a, string v, color c) =>
     table.cell(tb, 0, r, a, text_color=k_or, text_size=sz, text_halign=text.align_left, text_valign=text.align_top)
     table.cell(tb, 1, r, v, text_color=c, text_size=sz, text_halign=text.align_right)
@@ -774,8 +773,8 @@ if barstate.islast and ai_tab
             f_titre(2, "En attente · " + (rb > 0 ? "provisoire, clôture dans " + f_duree(rb) : "bougie finie"), k_txt, k_fond, sz)
             f_l(3, "1 h", f_ctx(fi1b, fi1t), k_txt)
             f_l(4, "4 h", f_ctx(fi4b, fi4t), k_txt)
-            f_l(5, "Manque pour LONG", mqL, k_txt)
-            f_l(6, "Manque pour SHORT", mqS, k_txt)
+            f_l(5, "Manque pour LONG", f_manque(1), k_txt)
+            f_l(6, "Manque pour SHORT", f_manque(-1), k_txt)
             n := 7
             if al_dir != 0
                 f_l(n, "Dernier signal", (al_dir > 0 ? "LONG " : "SHORT ") + str.format_time(al_t0, "dd/MM HH:mm", "Europe/Paris") + " · " + (fin == 1 ? "stop" : fin == 2 ? "objectif" : fin == 3 ? "stop ou objectif, ordre inconnu" : fin == 4 ? "heure de sortie" : "fin de fenêtre"), k_txt)
