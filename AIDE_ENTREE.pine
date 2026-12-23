@@ -31,7 +31,7 @@ ai_risk = input.float(200, "Risque par trade ($)", group=grp_ai, minval=10, step
 ai_qmax = input.int(60, "Micros maximum", group=grp_ai, minval=1, tooltip="60 = maximum du compte Apex 50k.")
 ai_god  = input.bool(true, "Seulement les GODLIKE", group=grp_ai,
      tooltip="Coché : un « 56 seul » n'est pas affiché, mais il occupe la position simulée comme dans FIABLE.")
-ai_pos  = input.string("Top Right", "Position du tableau", group=grp_ai, options=["Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"])
+ai_pos  = input.string("Top Center", "Position du tableau", group=grp_ai, options=["Top Center", "Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"])
 ai_sz   = input.string("Normal", "Taille du texte", group=grp_ai, options=["Petit", "Normal", "Grand"])
 
 // ─── Préréglage 56 et réglages par défaut de FIABLE, en dur ───
@@ -526,7 +526,7 @@ f_qTxt(float p) =>
     d1 = math.abs(p - al_s) * pv
     n > 0 ? str.tostring(n) + " (" + str.tostring(n * d1, "#") + " $)" : "0 (1 micro = " + str.tostring(d1, "#") + " $)"
 
-p_tb = ai_pos == "Top Right" ? position.top_right : ai_pos == "Middle Right" ? position.middle_right : ai_pos == "Bottom Right" ? position.bottom_right : ai_pos == "Top Left" ? position.top_left : position.bottom_left
+p_tb = ai_pos == "Top Center" ? position.top_center : ai_pos == "Top Right" ? position.top_right : ai_pos == "Middle Right" ? position.middle_right : ai_pos == "Bottom Right" ? position.bottom_right : ai_pos == "Top Left" ? position.top_left : position.bottom_left
 sz = ai_sz == "Petit" ? size.small : ai_sz == "Normal" ? size.normal : size.large
 var table tb = table.new(p_tb, 2, 12, bgcolor=color.new(#131722, 5), border_width=1, border_color=color.new(color.gray, 70))
 f_l(int r, string a, string v, color c) =>
