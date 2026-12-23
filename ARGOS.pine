@@ -74,7 +74,7 @@ k_txt  = input.color(#F1E9D2, "Texte", group=grp_st)
 k_or   = input.color(#B79A63, "Titres et filets", group=grp_st)
 k_vert = input.color(#1F4D3A, "ENTRE et créneau principal", group=grp_st)
 k_bord = input.color(#6B1F2B, "LAISSE et alertes", group=grp_st)
-k_oran = input.color(#A8672F, "Créneau à confirmer", group=grp_st)
+k_oran = input.color(#A8672F, "Créneau testing", group=grp_st)
 k_gris = input.color(#3A4356, "Hors créneau", group=grp_st)
 
 // ─── Préréglage 56 et réglages par défaut de FIABLE, en dur ───
@@ -638,7 +638,7 @@ plot(enPosL ? ps_tp : na, "TP",     color=color.new(#00C853, 0), style=plot.styl
 // ══════════════════════════════════════════════════════════════
 // CRÉNEAU
 // ══════════════════════════════════════════════════════════════
-// 0 hors créneau, 1 principal, 2 à confirmer, 3 vendredi après 16h30, 4 férié ou séance raccourcie
+// 0 hors créneau, 1 principal, 2 testing (2 min et 15 min), 3 vendredi après 16h30, 4 férié ou séance raccourcie
 f_cren(int t) =>
     m  = f_minParis(t)
     dw = dayofweek(t, "Europe/Paris")
@@ -646,8 +646,8 @@ f_cren(int t) =>
     str.contains(jr_fer, str.format_time(t, "yyyy-MM-dd", "Europe/Paris")) ? 4 :
          dw == dayofweek.friday and m >= 16 * 60 + 30 ? 3 :
          not we and m >= 15 * 60 + 30 and m < 22 * 60 ? 1 :
-         not we and tf_2 and m >= 9 * 60 and m < 15 * 60 + 30 ? 2 : 0
-f_crTxt(int c) => c == 4 ? "FÉRIÉ OU SÉANCE RACCOURCIE" : c == 3 ? "VENDREDI APRÈS 16H30" : c == 1 ? "Créneau principal · 15h30-22h" : c == 2 ? "Créneau à confirmer · 9h-15h30" : "Hors créneau"
+         not we and m >= 9 * 60 and m < 15 * 60 + 30 ? 2 : 0
+f_crTxt(int c) => c == 4 ? "FÉRIÉ OU SÉANCE RACCOURCIE" : c == 3 ? "VENDREDI APRÈS 16H30" : c == 1 ? "Créneau principal · 15h30-22h" : c == 2 ? "Créneau testing · 9h-15h30" : "Hors créneau"
 f_crCol(int c) => c >= 3 ? k_bord : c == 1 ? k_vert : c == 2 ? k_oran : k_gris
 
 // ══════════════════════════════════════════════════════════════
@@ -695,8 +695,6 @@ if barstate.islast and ai_tab
     else
         cr     = f_cren(timenow)
         fin    = al_dir == 0 ? 0 : al_fin != 0 ? al_fin : timenow >= al_lim ? 4 : 0
-        r15    = time("15") + 900000 - timenow
-        t15    = (na(fi15b) ? "—" : fi15b > 0 ? "LONG" : "SHORT") + (r15 > 0 ? " · en cours, " + f_duree(r15) : " · finie")
         int  n = 3
         if al_dir != 0 and fin == 0
             // ─── signal en cours ───
@@ -707,20 +705,16 @@ if barstate.islast and ai_tab
             cr0   = f_cren(al_t0)
             crOk  = (cr == 1 or cr == 2) and (cr0 == 1 or cr0 == 2)
             entre = rrOk and crOk
-            // limite arrondie du côté qui garde RR ≥ minimum : vers le bas en long, vers le haut en short
-            lim0  = (al_t + ai_rr * al_s) / (1 + ai_rr) / syminfo.mintick
-            lim   = (al_dir > 0 ? math.floor(lim0 + 1e-6) : math.ceil(lim0 - 1e-6)) * syminfo.mintick
             f_titre(0, titre + "  ·  signal " + f_h(al_t0), k_or, k_fond, sz)
             f_titre(1, entre ? "ENTRE" : cr >= 3 ? "LAISSE · jour ou heure à éviter" : not crOk ? "LAISSE · hors créneau" : "LAISSE · RR trop faible", k_txt, entre ? k_vert : k_bord, szG)
             f_titre(2, (al_dir > 0 ? "LONG" : "SHORT") + "  ·  " + f_qTxt(r_c), k_txt, f_q(r_c) == 0 ? k_oran : k_fond, szG)
             f_l(3, "Stop", f_px(al_s), k_txt)
             f_l(4, "Objectif", f_px(al_t), k_txt)
             f_l(5, "RR maintenant", str.tostring(rr, "0.00") + " (min " + str.tostring(ai_rr, "0.00") + ")", k_txt)
-            f_l(6, "Prix limite", (al_dir > 0 ? "achat ≤ " : "vente ≥ ") + f_px(lim), k_txt)
-            f_l(7, "Temps restant", f_duree(al_lim - timenow) + " (sortie " + f_h(al_lim) + ")", k_txt)
-            f_l(8, "Créneau", f_crTxt(cr), k_txt)
-            table.cell_set_bgcolor(tb, 1, 8, f_crCol(cr))
-            n := 9
+            f_l(6, "Temps restant", f_duree(al_lim - timenow) + " (sortie " + f_h(al_lim) + ")", k_txt)
+            f_l(7, "Créneau", f_crTxt(cr), k_txt)
+            table.cell_set_bgcolor(tb, 1, 7, f_crCol(cr))
+            n := 8
         else
             // ─── pas de signal en cours : mêmes lignes, dernier signal GODLIKE gardé en atténué, bandeau toujours gris ───
             vu   = al_dir != 0
@@ -731,13 +725,10 @@ if barstate.islast and ai_tab
             f_l(3, "Stop", vu ? f_px(al_s) : "–", pale)
             f_l(4, "Objectif", vu ? f_px(al_t) : "–", pale)
             f_l(5, "RR maintenant", "–", pale)
-            f_l(6, "Prix limite", "–", pale)
-            f_l(7, "Temps restant", "–", pale)
-            f_l(8, "Créneau", f_crTxt(cr), k_txt)
-            table.cell_set_bgcolor(tb, 1, 8, f_crCol(cr))
-            n := 9
-        f_l(n, "15 min", t15, k_txt)
-        n += 1
+            f_l(6, "Temps restant", "–", pale)
+            f_l(7, "Créneau", f_crTxt(cr), k_txt)
+            table.cell_set_bgcolor(tb, 1, 7, f_crCol(cr))
+            n := 8
         if jr_resOn
             jour = str.format_time(jr_dat, "yyyy-MM-dd", "Europe/Paris") == str.format_time(timenow, "yyyy-MM-dd", "Europe/Paris")
             f_l(n, "Résultat du jour", jour ? (jr_res > 0 ? "+" : "") + str.tostring(jr_res, "#.##") + " $" : "à saisir", k_txt)
