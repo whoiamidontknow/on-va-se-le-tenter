@@ -70,8 +70,6 @@ grp_st = "Style"
 ai_tab = input.bool(true, "Afficher le tableau", group=grp_st)
 ai_pos = input.string("Top Center", "Position du tableau", group=grp_st, options=["Top Center", "Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"])
 ai_sz  = input.string("Normal", "Taille du texte", group=grp_st, options=["Petit", "Normal", "Grand"])
-ai_ht  = input.float(2.9, "Hauteur des lignes (%)", group=grp_st, minval=0, maxval=10, step=0.1, tooltip="En % de la hauteur du graphique, pour les lignes normales. 0 = automatique. C'est un minimum : la ligne s'agrandit si le texte l'exige.")
-ai_lg  = input.float(10.7, "Largeur du tableau (%)", group=grp_st, minval=0, maxval=60, step=0.1, tooltip="En % de la largeur du graphique. 0 = automatique. C'est un minimum : le tableau s'élargit si le texte l'exige.")
 k_fond = input.color(#0B1426, "Fond", group=grp_st)
 k_txt  = input.color(#F1E9D2, "Texte", group=grp_st)
 k_or   = input.color(#B79A63, "Titres et filets", group=grp_st)
@@ -701,12 +699,10 @@ p_tb = ai_pos == "Top Center" ? position.top_center : ai_pos == "Top Right" ? po
 sz   = ai_sz == "Petit" ? size.small : ai_sz == "Normal" ? size.normal : size.large
 szG  = ai_sz == "Petit" ? size.normal : ai_sz == "Normal" ? size.large : size.huge
 var table tb = table.new(p_tb, 2, 14, bgcolor=k_fond, border_width=1, border_color=color.from_gradient(30, 0, 100, k_fond, k_or), frame_width=1, frame_color=k_or)
-// TradingView coupe le texte d'une cellule fixée trop petite, mais une ligne ou une colonne prend la taille de sa
-// plus grande cellule. Hauteur fixée à gauche seulement, largeur sur la ligne 3 (Stop) seulement : les autres
-// cellules restent automatiques et servent de minimum, donc aucun texte coupé. Partage 4,3 / 8,8.
+// Taille automatique (demande de Jeremy, 23/12) : lignes compactes, comme la maquette validée.
 f_l(int r, string a, string v, color c) =>
-    table.cell(tb, 0, r, a, width=r == 3 ? ai_lg * 4.3 / 13.1 : 0, height=ai_ht, text_color=k_or, text_size=sz, text_halign=text.align_left, text_valign=text.align_center)
-    table.cell(tb, 1, r, v, width=r == 3 ? ai_lg * 8.8 / 13.1 : 0, text_color=c, text_size=sz, text_halign=text.align_right, text_valign=text.align_center)
+    table.cell(tb, 0, r, a, text_color=k_or, text_size=sz, text_halign=text.align_left, text_valign=text.align_center)
+    table.cell(tb, 1, r, v, text_color=c, text_size=sz, text_halign=text.align_right, text_valign=text.align_center)
 f_titre(int r, string a, color c, color fond, string taille) =>
     table.cell(tb, 0, r, a, text_color=c, text_size=taille, bgcolor=fond)
 
@@ -735,30 +731,35 @@ if barstate.islast and ai_tab
             cr0   = f_cren(al_t0)
             crOk  = (cr == 1 or cr == 2) and (cr0 == 1 or cr0 == 2)
             entre = rrOk and crOk
+            // limite arrondie du côté qui garde RR ≥ minimum : vers le bas en long, vers le haut en short
+            lim0  = (al_t + ai_rr * al_s) / (1 + ai_rr) / syminfo.mintick
+            lim   = (al_dir > 0 ? math.floor(lim0 + 1e-6) : math.ceil(lim0 - 1e-6)) * syminfo.mintick
             f_titre(0, titre + "  ·  signal " + f_h(al_t0), k_or, k_fond, sz)
             f_titre(1, entre ? "ENTRE" : cr >= 3 ? "LAISSE · jour ou heure à éviter" : not crOk ? "LAISSE · hors créneau" : "LAISSE · RR trop faible", k_txt, entre ? k_vert : k_bord, szG)
             f_titre(2, (al_dir > 0 ? "LONG" : "SHORT") + "  ·  " + f_qTxt(r_c), k_txt, f_q(r_c) == 0 ? k_oran : k_fond, szG)
             f_l(3, "Stop", f_px(al_s), k_txt)
             f_l(4, "Objectif", f_px(al_t), k_txt)
             f_l(5, "RR maintenant", str.tostring(rr, "0.00") + " (min " + str.tostring(ai_rr, "0.00") + ")", k_txt)
-            f_l(6, "Temps restant", f_duree(al_lim - timenow) + " (sortie " + f_h(al_lim) + ")", k_txt)
-            f_l(7, "Créneau", f_crTxt(cr), k_txt)
-            table.cell_set_bgcolor(tb, 1, 7, f_crCol(cr))
-            n := 8
+            f_l(6, "Prix limite", (al_dir > 0 ? "achat ≤ " : "vente ≥ ") + f_px(lim), k_txt)
+            f_l(7, "Temps restant", f_duree(al_lim - timenow) + " (sortie " + f_h(al_lim) + ")", k_txt)
+            f_l(8, "Créneau", f_crTxt(cr), k_txt)
+            table.cell_set_bgcolor(tb, 1, 8, f_crCol(cr))
+            n := 9
         else
             // ─── pas de signal en cours : mêmes lignes, dernier signal GODLIKE gardé en atténué, bandeau toujours gris ───
             vu   = al_dir != 0
             pale = color.new(k_txt, 50)
             f_titre(0, titre + "  ·  signal " + (vu ? (f_j(al_t0) == f_j(timenow) ? "" : f_j(al_t0) + " ") + f_h(al_t0) : "–"), k_or, k_fond, sz)
             f_titre(1, not vu ? "EN ATTENTE" : "TERMINÉ · " + (fin == 1 ? "stop touché" : fin == 2 ? "objectif touché" : fin == 3 ? "stop ou objectif touché" : fin == 4 ? "heure de sortie" : "fin de fenêtre"), k_txt, k_gris, szG)
-            f_titre(2, not vu ? "–" : al_dir > 0 ? "LONG" : "SHORT", k_txt, k_fond, szG)
+            f_titre(2, not vu ? "–" : al_dir > 0 ? "LONG" : "SHORT", pale, k_fond, szG)
             f_l(3, "Stop", vu ? f_px(al_s) : "–", pale)
             f_l(4, "Objectif", vu ? f_px(al_t) : "–", pale)
             f_l(5, "RR maintenant", "–", pale)
-            f_l(6, "Temps restant", "–", pale)
-            f_l(7, "Créneau", f_crTxt(cr), k_txt)
-            table.cell_set_bgcolor(tb, 1, 7, f_crCol(cr))
-            n := 8
+            f_l(6, "Prix limite", "–", pale)
+            f_l(7, "Temps restant", "–", pale)
+            f_l(8, "Créneau", f_crTxt(cr), k_txt)
+            table.cell_set_bgcolor(tb, 1, 8, f_crCol(cr))
+            n := 9
         if jr_resOn
             jour = str.format_time(jr_dat, "yyyy-MM-dd", "Europe/Paris") == str.format_time(timenow, "yyyy-MM-dd", "Europe/Paris")
             f_l(n, "Résultat du jour", jour ? (jr_res > 0 ? "+" : "") + str.tostring(jr_res, "#.##") + " $" : "à saisir", k_txt)
