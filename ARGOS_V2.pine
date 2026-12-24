@@ -22,15 +22,17 @@
 // 6. TABLEAU PRINCIPAL : celui d'ARGOS V1, lecture D, GODLIKE du flux principal, jour et nuit.
 //    TABLEAU RÉSULTATS : moteur interne, trades terminés, pour 1 micro, frais compris.
 //    Ligne « Risque » : plafond en $ selon le mode et l'unité de temps, moitié (une seule fois) si l'autre indice est
-//    ouvert ou si la marge restante passe sous 1 250 $. Il ne règle que les micros affichés, jamais le testeur.
+//    ouvert ou si la marge restante passe sous 1 250 $.
+//    TAILLE DU TESTEUR : micros de chaque trade = plafond en $ / risque d'un micro (stop du trade), arrondi en dessous,
+//    1 au minimum. Sans les moitiés : ce sont des cases du moment, elles fausseraient tout l'historique.
 // 7. FÉRIÉS : liste écrite à la main dans les réglages, à revoir chaque année sur le site du CME.
 // ══════════════════════════════════════════════════════════════
 strategy("A.R.G.O.S V2", shorttitle="ARGOS V2", overlay=true, behind_chart=false,
-     initial_capital=25000, currency=currency.USD,
+     initial_capital=50000, currency=currency.USD,
      default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=0,
      commission_type=strategy.commission.cash_per_contract, commission_value=1.25,
      slippage=1,
-     margin_long=5, margin_short=5,
+     margin_long=1, margin_short=1,
      process_orders_on_close=false, calc_on_every_tick=true, calc_on_order_fills=false,
      fill_orders_on_standard_ohlc=true,
      max_lines_count=500, max_boxes_count=500, max_labels_count=500)
@@ -39,7 +41,7 @@ grp_ai = "Trade"
 ai_risk = input.float(200, "Risque par trade ($)", group=grp_ai, minval=10, step=10, tooltip="Montant du mode Libre, et du 5 min dans tous les modes.")
 ai_rr   = input.float(0.50, "RR minimum", group=grp_ai, minval=0.05, step=0.05)
 ai_qmax = input.int(60, "Micros maximum", group=grp_ai, minval=1, tooltip="60 = maximum du compte Apex 50k.")
-st_q    = input.int(2, "Contrats dans le testeur", group=grp_ai, minval=1, tooltip="2 comme la 5669. Sans effet sur les tableaux.")
+st_q    = input.int(2, "Contrats fixes dans le testeur", group=grp_ai, minval=1, tooltip="Seulement si « Taille dans le testeur » est sur « Contrats fixes ». 2 comme la 5669.")
 
 grp_jr = "Jours"
 jr_fer = input.text_area("2026-12-24, 2026-12-25, 2027-01-01, 2027-01-18, 2027-02-15, 2027-03-26, 2027-05-31, 2027-06-18, 2027-07-05, 2027-09-06, 2027-11-25, 2027-11-26, 2027-12-24",
@@ -83,6 +85,7 @@ rs_pos = input.string("Middle Left", "Position des résultats", group=grp_rs, op
 rk_mode = input.string("Libre", "Mode", group=grp_ai, options=["Évaluation", "Funded", "Libre"], tooltip="Évaluation : 400 $ en 2 min, 700 $ en 15 min. Funded : 300 $ et 600 $. Libre : le réglage « Risque par trade ».")
 rk_marge = input.float(2000, "Marge restante avant la perte max ($)", group=grp_ai, minval=0, step=50, tooltip="À mettre à jour à la main. Sous 1 250 $, le risque est divisé par deux en Évaluation et en Funded.")
 rk_autre = input.bool(false, "L'autre indice est ouvert", group=grp_ai, tooltip="À cocher quand tu as déjà un trade du même flux ouvert sur l'autre indice (MES si tu es sur MNQ, et l'inverse) : risque divisé par deux. À décocher quand il est fini. Deux signaux à la même minute : MNQ à plein risque, coche seulement sur MES.")
+te_tai = input.string("Selon le risque", "Taille dans le testeur", group=grp_te, options=["Selon le risque", "Contrats fixes"], tooltip="Selon le risque : micros calculés pour chaque trade depuis son stop et le montant du mode choisi (Libre = « Risque par trade »), 1 au minimum. Les moitiés ne s'appliquent pas à l'historique.")
 
 // ─── Préréglage 56 et réglages par défaut de FIABLE, en dur ───
 e_sigOn  = true
@@ -545,6 +548,13 @@ nq = syminfo.root == "MNQ" or syminfo.root == "NQ"
 pv = es ? 5.0 : nq ? 2.0 : na      // $ par point et par micro
 ok_g = chart.is_heikinashi and (tf_2 or tf_5 or tf_15) and not na(pv)
 mt = syminfo.mintick
+// plafond en $ du mode, avant moitié
+rk_libre = rk_mode == "Libre" or tf_5
+rk_base  = rk_libre ? ai_risk : rk_mode == "Évaluation" ? (tf_2 ? 400.0 : 700.0) : (tf_2 ? 300.0 : 600.0)
+// taille d'un trade du testeur (et des dessins) : dist = distance du stop
+f_tq(float dist) =>
+    r1 = dist * pv
+    te_tai == "Contrats fixes" or na(r1) or r1 <= 0 ? st_q : math.max(1, math.min(int(math.floor(rk_base / r1)), ai_qmax))
 // signal affiché, niveaux de l'alerte
 var int   al_dir = 0
 var float al_e   = na
@@ -675,7 +685,7 @@ if array.size(ouv) > 0
                     fl_S := fl_S or t.net
                     fp_S := fp_S or not t.net
                 if ds_txt == "Tous" or (ds_txt == "Sauf ceux du testeur" and not t.test)
-                    nm = (t.d > 0 ? "L " : "S ") + str.tostring(st_q) + " · " + t.nom + (t.grSeul ? "\ngraphique seulement" : "")
+                    nm = (t.d > 0 ? "L " : "S ") + str.tostring(f_tq(t.dist)) + " · " + t.nom + (t.grSeul ? "\ngraphique seulement" : "")
                     if t.d > 0
                         txB := f_ligne(txB, nm)
                     else
@@ -717,7 +727,7 @@ if array.size(ouv) > 0
             if t.vu
                 f_compte(t, x1)
             if t.dessin and (ds_txt == "Tous" or (ds_txt == "Sauf ceux du testeur" and not t.test))
-                nm = so + (so == "Obj" or so == "Stop" ? (t.d > 0 ? " L" : " S") : "") + (t.d > 0 ? " -" : " +") + str.tostring(st_q) + " · " + f_sg(x1 * st_q) + " $"
+                nm = so + (so == "Obj" or so == "Stop" ? (t.d > 0 ? " L" : " S") : "") + (t.d > 0 ? " -" : " +") + str.tostring(f_tq(t.dist)) + " · " + f_sg(x1 * f_tq(t.dist)) + " $"
                 if t.d > 0
                     txH := f_ligne(txH, nm)
                 else
@@ -725,7 +735,7 @@ if array.size(ouv) > 0
             // trade du testeur sans texte redessiné : le résultat va DANS la boîte, loin des marques natives
             if t.dessin and t.test and ds_txt == "Sauf ceux du testeur"
                 bx = x1 >= 0 ? t.bT : t.bR
-                box.set_text(bx, f_sg(x1 * st_q) + " $")
+                box.set_text(bx, f_sg(x1 * f_tq(t.dist)) + " $")
                 box.set_text_color(bx, color.black)
                 box.set_text_size(bx, size.normal)
             array.remove(ouv, i)
@@ -837,7 +847,8 @@ if not na(te_new) and pos == 0
     te_new.test := true
     ts_dist := te_new.dist
     lg = te_new.d > 0
-    strategy.entry(lg ? "L" : "S", lg ? strategy.long : strategy.short, qty=st_q, comment=(lg ? "L " : "S ") + str.tostring(st_q) + ((te_h ? te_new.gH : te_new.gD) ? " · GODLIKE" : " · 56 seul"))
+    tq = f_tq(ts_dist)
+    strategy.entry(lg ? "L" : "S", lg ? strategy.long : strategy.short, qty=tq, comment=(lg ? "L " : "S ") + str.tostring(tq) + ((te_h ? te_new.gH : te_new.gD) ? " · GODLIKE" : " · 56 seul"))
     strategy.exit(lg ? "XL" : "XS", lg ? "L" : "S", loss=math.max(1, math.round(ts_dist / mt)), profit=math.max(1, math.round(x_tpR * ts_dist / mt)), comment_loss=lg ? "Stop L" : "Stop S", comment_profit=lg ? "Obj L" : "Obj S")
 
 // ══════════════════════════════════════════════════════════════
@@ -852,8 +863,6 @@ f_duree(int ms) =>
     m = int(math.floor(s % 3600 / 60))
     h > 0 ? str.tostring(h) + " h " + str.tostring(m, "00") : str.tostring(m) + " min " + str.tostring(s % 60, "00")
 // plafond par trade : une seule moitié, même si les deux raisons sont là. 5 min : montant Libre, sans moitié
-rk_libre = rk_mode == "Libre" or tf_5
-rk_base  = rk_libre ? ai_risk : rk_mode == "Évaluation" ? (tf_2 ? 400.0 : 700.0) : (tf_2 ? 300.0 : 600.0)
 rk_2e    = rk_autre and not tf_5
 rk_sl    = not rk_libre and rk_marge < 1250
 rk_max   = rk_2e or rk_sl ? rk_base / 2 : rk_base
