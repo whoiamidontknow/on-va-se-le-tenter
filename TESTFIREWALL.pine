@@ -2,16 +2,30 @@
 
 strategy("STRABOT V2", shorttitle="STRABOT V2", overlay=true,
      initial_capital=50000, currency=currency.USD,
-     default_qty_type=strategy.fixed, default_qty_value=2, pyramiding=0,
+     default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=0,
      commission_type=strategy.commission.cash_per_contract, commission_value=1.25,
      slippage=1,
      margin_long=1, margin_short=1,
-     process_orders_on_close=false, calc_on_every_tick=false, calc_on_order_fills=false,
+     process_orders_on_close=false, calc_on_every_tick=true, calc_on_order_fills=false,
      fill_orders_on_standard_ohlc=true,
      max_labels_count=500, max_lines_count=500, max_boxes_count=500)
 
 al_on     = input.bool(true, "Alertes")
 aff_fl    = input.bool(true, "Flèches")
+ai_tab    = input.bool(true, "Afficher le tableau")
+ai_risk   = input.float(200, "Risque par trade ($)", minval=10, step=10, tooltip="La taille est calculée depuis la distance du stop : dans le tableau, dans les alertes et dans le testeur. Le testeur et les alertes comptent 1 contrat au minimum. Après un changement, recrée tes alertes.")
+ai_qmax   = input.int(60, "Contrats maximum", minval=1)
+ai_rr     = input.float(0.50, "RR minimum", minval=0.05, step=0.05, tooltip="En dessous, le tableau affiche LAISSE.")
+ai_pos    = input.string("Haut centre", "Position du tableau", options=["Haut centre", "Haut droite", "Milieu droite", "Bas droite", "Haut gauche", "Bas gauche"])
+ai_sz     = input.string("Normal", "Taille du texte", options=["Petit", "Normal", "Grand"])
+jr_fer    = "2026-12-24, 2026-12-25, 2027-01-01, 2027-01-18, 2027-02-15, 2027-03-26, 2027-05-31, 2027-06-18, 2027-07-05, 2027-09-06, 2027-11-25, 2027-11-26, 2027-12-24"
+k_fond    = #0B1426
+k_txt     = #F1E9D2
+k_or      = #B79A63
+k_vert    = #1F4D3A
+k_bord    = #6B1F2B
+k_oran    = #A8672F
+k_gris    = #3A4356
 e_sigOn  = true
 e_moyen  = true
 e_heiOn  = true
@@ -391,7 +405,6 @@ D_S  = fi1b <= 0 and fi4b <= 0
 gd_L = fi1b >= gd_k * fi1t and fi4b >= gd_k * fi4t
 gd_S = fi1b <= -gd_k * fi1t and fi4b <= -gd_k * fi4t
 
-n_ct = 2
 a_n  = 50
 mt   = syminfo.mintick
 pv   = syminfo.root == "MES" ? 5.0 : syminfo.root == "MNQ" ? 2.0 : syminfo.root == "ES" ? 50.0 : syminfo.root == "NQ" ? 20.0 : na
@@ -416,6 +429,24 @@ f_sortie(int t) =>
         s := math.min(s, fC)
     s
 
+un = syminfo.root == "MNQ" or syminfo.root == "MES" ? "micro" : "contrat"
+f_un(int n) => str.tostring(n) + " " + un + (n > 1 ? "s" : "")
+f_tq(float dist) =>
+    r1 = dist * pv
+    na(r1) or r1 <= 0 ? 1 : math.max(1, math.min(int(math.floor(ai_risk / r1)), ai_qmax))
+
+var int   al_dir = 0
+var float al_s   = na
+var float al_t   = na
+var int   al_t0  = na
+var int   al_lim = na
+var int   al_fin = 0
+if al_dir != 0 and al_fin == 0 and time >= al_t0
+    tS = al_dir > 0 ? r_l <= al_s : r_h >= al_s
+    tT = al_dir > 0 ? r_h >= al_t : r_l <= al_t
+    al_fin := time >= al_lim ? 4 : tS and tT ? 3 : tS ? 1 : tT ? 2 : barstate.isconfirmed and fin_apres ? 5 : 0
+
+var int    m_q  = 1
 var int    m_d  = 0
 var bool   m_v  = false
 var float  m_x  = na
@@ -470,7 +501,7 @@ if m_d != 0 and barstate.isconfirmed
             px := ps - m_d * mt
     if so != ""
         if m_v and al_on and so != "fin"
-            alert(f_nom() + " · trade terminé : " + (so == "objectif" ? "OBJECTIF touché" : "STOP touché") + " à " + f_px(px) + " · P&L " + f_sg(((px - m_p) * m_d * pv - 2.5) * n_ct) + " $ (" + str.tostring(n_ct) + " contrats)", alert.freq_once_per_bar_close)
+            alert(f_nom() + " · trade terminé : " + (so == "objectif" ? "OBJECTIF touché" : "STOP touché") + " à " + f_px(px) + " · P&L " + f_sg(((px - m_p) * m_d * pv - 2.5) * m_q) + " $ (" + f_un(m_q) + ")", alert.freq_once_per_bar_close)
         m_d := 0
         m_s := ""
     else if fin_apres or bar_index - m_b + 1 >= x_tBar
@@ -478,7 +509,7 @@ if m_d != 0 and barstate.isconfirmed
         if m_v
             sortie_marq := true
             if al_on
-                alert(f_nom() + " · FERMER la position maintenant : " + (fin_apres ? "fin de la fenêtre de trading" : "heure limite atteinte") + " · prix ≈ " + f_px(r_c) + " · P&L ≈ " + f_sg((r_c - m_p) * m_d * pv * n_ct) + " $ (" + str.tostring(n_ct) + " contrats)", alert.freq_once_per_bar_close)
+                alert(f_nom() + " · FERMER la position maintenant : " + (fin_apres ? "fin de la fenêtre de trading" : "heure limite atteinte") + " · prix ≈ " + f_px(r_c) + " · P&L ≈ " + f_sg((r_c - m_p) * m_d * pv * m_q) + " $ (" + f_un(m_q) + ")", alert.freq_once_per_bar_close)
 
 bool n_go = false
 if ok_g and barstate.isconfirmed and m_d == 0 and (co_L or co_S)
@@ -488,6 +519,7 @@ if ok_g and barstate.isconfirmed and m_d == 0 and (co_L or co_S)
         m_d  := d
         m_v  := (d > 0 ? gd_L : gd_S) and (not tf_2 or (mn >= 9 * 60 and mn < 22 * 60))
         m_x  := x_atrK * r_atr
+        m_q  := f_tq(m_x)
         m_p  := na
         m_b  := na
         m_s  := ""
@@ -496,6 +528,12 @@ if ok_g and barstate.isconfirmed and m_d == 0 and (co_L or co_S)
             m_e0 := math.round_to_mintick(r_c)
             m_s0 := math.round_to_mintick(r_c - d * m_x)
             m_t0 := math.round_to_mintick(r_c + d * x_tpR * m_x)
+            al_dir := d
+            al_s   := m_s0
+            al_t   := m_t0
+            al_t0  := time_close
+            al_lim := f_sortie(time_close)
+            al_fin := 0
             entree_L := d > 0
             entree_S := d < 0
             m_bR := box.new(bar_index, math.max(m_e0, m_s0), bar_index + 1, math.min(m_e0, m_s0), border_color=color.new(c_risk, 55), bgcolor=color.new(c_risk, 82))
@@ -509,7 +547,7 @@ if ok_g and barstate.isconfirmed and m_d == 0 and (co_L or co_S)
                 box.delete(array.shift(l_bx))
                 box.delete(array.shift(l_bx))
             if al_on
-                alert(f_nom() + " · " + (d > 0 ? "ACHAT (long)" : "VENTE (short)") + " · " + g_nom + " · Entrée ≈ " + f_px(m_e0) + " · Stop " + f_px(m_s0) + " (" + str.tostring(math.abs(m_e0 - m_s0), "0.00") + " pts) · Objectif " + f_px(m_t0) + " (" + str.tostring(math.abs(m_t0 - m_e0), "0.00") + " pts) · Sortie au plus tard " + str.format_time(f_sortie(time_close), "HH:mm", "Europe/Paris") + " (Paris)", alert.freq_once_per_bar_close)
+                alert(f_nom() + " · " + (d > 0 ? "ACHAT (long)" : "VENTE (short)") + " · " + g_nom + " · Entrée ≈ " + f_px(m_e0) + " · Stop " + f_px(m_s0) + " (" + str.tostring(math.abs(m_e0 - m_s0), "0.00") + " pts) · Objectif " + f_px(m_t0) + " (" + str.tostring(math.abs(m_t0 - m_e0), "0.00") + " pts) · Sortie au plus tard " + str.format_time(al_lim, "HH:mm", "Europe/Paris") + " (Paris) · " + f_un(m_q) + ", risque ≈ " + str.tostring(m_q * m_x * pv, "#") + " $" + (m_q * m_x * pv > ai_risk ? " (AU-DESSUS de ton maximum)" : ""), alert.freq_once_per_bar_close)
 
 pos = strategy.position_size
 var float o_x = na
@@ -521,7 +559,7 @@ if barstate.isconfirmed and pos != 0
         strategy.close_all(comment="fin")
 if n_go and pos == 0
     o_x := m_x
-    strategy.entry(m_d > 0 ? "L" : "S", m_d > 0 ? strategy.long : strategy.short, qty=n_ct, comment=g_nom)
+    strategy.entry(m_d > 0 ? "L" : "S", m_d > 0 ? strategy.long : strategy.short, qty=m_q, comment=g_nom)
     strategy.exit(m_d > 0 ? "XL" : "XS", m_d > 0 ? "L" : "S", loss=math.max(1, math.round(m_x / mt)), profit=math.max(1, math.round(x_tpR * m_x / mt)), comment_loss="stop", comment_profit="objectif")
 
 plotshape(aff_fl and entree_L, "p1", style=shape.triangleup,   location=location.belowbar, color=color.new(#00C853, 0), size=size.small, text="L", textcolor=color.new(#00C853, 0))
@@ -533,28 +571,87 @@ plot(en_t ? m_e0 : na, "p4", color=color.new(#2962FF, 0), style=plot.style_lineb
 plot(en_t ? m_s0 : na, "p5", color=color.new(#FF1744, 0), style=plot.style_linebr, linewidth=3)
 plot(en_t ? m_t0 : na, "p6", color=color.new(#00C853, 0), style=plot.style_linebr, linewidth=3)
 
-fin_h = barstate.islastconfirmedhistory or barstate.isrealtime
-if fin_h and not ok_g
-    var label ha_warn = na
-    label.delete(ha_warn)
-    ha_warn := label.new(bar_index, high, not chart.is_heikinashi ? "⚠ Utiliser des bougies Heikin Ashi" : na(pv) ? "⚠ Seulement sur MNQ et MES" : "⚠ Seulement en 2 min ou en 15 min", style=label.style_label_down, color=color.new(color.red, 10), textcolor=color.white, size=size.normal)
+f_h(int t) => str.format_time(t, "HH:mm", "Europe/Paris")
+f_j(int t) => str.format_time(t, "dd/MM", "Europe/Paris")
+f_duree(int ms) =>
+    s = math.max(0, int(ms / 1000))
+    h = int(math.floor(s / 3600))
+    m = int(math.floor(s % 3600 / 60))
+    h > 0 ? str.tostring(h) + " h " + str.tostring(m, "00") : str.tostring(m) + " min " + str.tostring(s % 60, "00")
+f_cren(int t) =>
+    m  = f_minParis(t)
+    dw = dayofweek(t, "Europe/Paris")
+    we = dw == dayofweek.saturday or dw == dayofweek.sunday
+    str.contains(jr_fer, str.format_time(t, "yyyy-MM-dd", "Europe/Paris")) ? 4 :
+         dw == dayofweek.friday and m >= 16 * 60 + 30 ? 3 :
+         not we and m >= 15 * 60 + 30 and m < 22 * 60 ? 1 :
+         not we and m >= 9 * 60 and m < 15 * 60 + 30 ? 2 : 0
+f_crTxt(int c) => c == 4 ? "FÉRIÉ OU SÉANCE RACCOURCIE" : c == 3 ? "VENDREDI APRÈS 16H30" : c == 1 ? "Créneau principal · 15h30-22h" : c == 2 ? "Créneau testing · 9h-15h30" : "Hors créneau"
+f_crCol(int c) => c >= 3 ? k_bord : c == 1 ? k_vert : c == 2 ? k_oran : k_gris
+f_risk1(float p) => (p - al_s) * al_dir * pv
+f_q(float p) =>
+    r1 = f_risk1(p)
+    r1 > 0 ? math.min(int(math.floor(ai_risk / r1)), ai_qmax) : 0
+f_qTxt(float p) =>
+    n  = f_q(p)
+    r1 = f_risk1(p)
+    n > 0 ? f_un(n) + " · " + str.tostring(n * r1, "#") + " $" : "1 " + un + " = " + str.tostring(r1, "#") + " $"
 
-var table tb = table.new(position.bottom_right, 2, 8, bgcolor=color.rgb(21, 22, 45), border_width=1, border_color=color.rgb(95, 97, 125))
-f_tb(r, k, v, col) =>
-    table.cell(tb, 0, r, k, text_color=color.rgb(190, 190, 205), text_size=size.small, text_halign=text.align_left)
-    table.cell(tb, 1, r, v, text_color=col, text_size=size.small, text_halign=text.align_right)
+p_tb = ai_pos == "Haut centre" ? position.top_center : ai_pos == "Haut droite" ? position.top_right : ai_pos == "Milieu droite" ? position.middle_right : ai_pos == "Bas droite" ? position.bottom_right : ai_pos == "Haut gauche" ? position.top_left : position.bottom_left
+sz   = ai_sz == "Petit" ? size.small : ai_sz == "Normal" ? size.normal : size.large
+szG  = ai_sz == "Petit" ? size.normal : ai_sz == "Normal" ? size.large : size.huge
+var table tb = table.new(p_tb, 2, 11, bgcolor=k_fond, border_width=1, border_color=color.from_gradient(30, 0, 100, k_fond, k_or), frame_width=1, frame_color=k_or)
+f_l(int r, string a, string v, color c) =>
+    table.cell(tb, 0, r, a, text_color=k_or, text_size=sz, text_halign=text.align_left, text_valign=text.align_center)
+    table.cell(tb, 1, r, v, text_color=c, text_size=sz, text_halign=text.align_right, text_valign=text.align_center)
+f_titre(int r, string a, color c, color fond, string taille) =>
+    table.cell(tb, 0, r, a, text_color=c, text_size=taille, bgcolor=fond)
 
-if fin_h
-    bleu  = color.rgb(57, 149, 255)
-    rouge = color.rgb(255, 82, 99)
-    nT  = strategy.closedtrades
-    win = nT > 0 ? 100.0 * strategy.wintrades / nT : 0.0
-    pf  = strategy.grossloss > 0 ? strategy.grossprofit / strategy.grossloss : na
-    f_tb(0, "Trades", str.tostring(nT), color.white)
-    f_tb(1, "% gagnants", str.tostring(win, "0.0") + " %", win >= 50 ? bleu : rouge)
-    f_tb(2, "Profit factor", na(pf) ? "—" : str.tostring(pf, "0.00"), na(pf) ? color.white : pf >= 1 ? bleu : rouge)
-    f_tb(3, "P&L net", str.tostring(strategy.netprofit, "#,##0") + " " + strategy.account_currency, strategy.netprofit >= 0 ? bleu : rouge)
-    f_tb(4, "Drawdown max", str.tostring(strategy.max_drawdown, "#,##0") + " " + strategy.account_currency, color.rgb(245, 166, 35))
-    f_tb(5, "Position", en_t ? (m_d > 0 ? "LONG" : "SHORT") : "à plat", color.white)
-    f_tb(6, "Stop", en_t ? f_px(m_s0) : "—", rouge)
-    f_tb(7, "Objectif", en_t ? f_px(m_t0) : "—", color.rgb(76, 175, 80))
+if barstate.isfirst and ai_tab
+    table.merge_cells(tb, 0, 0, 1, 0)
+    table.merge_cells(tb, 0, 1, 1, 1)
+    table.merge_cells(tb, 0, 2, 1, 2)
+if barstate.islast and ai_tab
+    table.clear(tb, 0, 3, 1, 10)
+    titre = "STRABOT  ·  " + syminfo.root + (tf_2 ? "  ·  2 min PRIME" : tf_15 ? "  ·  15 min" : "")
+    if not ok_g
+        f_titre(0, titre, k_or, k_fond, sz)
+        f_titre(1, not chart.is_heikinashi ? "Passe le graphique en Heikin Ashi" : na(pv) ? "STRABOT ne marche que sur MNQ et MES" : "STRABOT ne marche qu'en 2 min et 15 min", k_txt, k_bord, sz)
+        f_titre(2, "Rien n'est calculé ici", k_txt, k_fond, sz)
+    else
+        cr  = f_cren(timenow)
+        fin = al_dir == 0 ? 0 : al_fin != 0 ? al_fin : timenow >= al_lim ? 4 : 0
+        if al_dir != 0 and fin == 0
+            dS    = (r_c - al_s) * al_dir
+            dT    = (al_t - r_c) * al_dir
+            rr    = dS > 0 ? dT / dS : na
+            rrOk  = not na(rr) and rr >= ai_rr
+            cr0   = f_cren(al_t0)
+            crOk  = (cr == 1 or cr == 2) and (cr0 == 1 or cr0 == 2)
+            gros  = f_risk1(r_c) > ai_risk
+            entre = rrOk and crOk and not gros
+            lim0  = (al_t + ai_rr * al_s) / (1 + ai_rr) / mt
+            lim   = (al_dir > 0 ? math.floor(lim0 + 1e-6) : math.ceil(lim0 - 1e-6)) * mt
+            f_titre(0, titre + "  ·  signal " + f_h(al_t0), k_or, k_fond, sz)
+            f_titre(1, entre ? "ENTRE" : gros ? "LAISSE · risque trop grand" : cr >= 3 ? "LAISSE · jour ou heure à éviter" : not crOk ? "LAISSE · hors créneau" : "LAISSE · RR trop faible", k_txt, entre ? k_vert : k_bord, szG)
+            f_titre(2, (al_dir > 0 ? "LONG" : "SHORT") + "  ·  " + f_qTxt(r_c), k_txt, f_q(r_c) == 0 ? k_oran : k_fond, szG)
+            f_l(4, "Stop", f_px(al_s), k_txt)
+            f_l(5, "Objectif", f_px(al_t), k_txt)
+            f_l(6, "RR maintenant", str.tostring(rr, "0.00") + " (min " + str.tostring(ai_rr, "0.00") + ")", k_txt)
+            f_l(7, "Prix limite", (al_dir > 0 ? "achat ≤ " : "vente ≥ ") + f_px(lim), k_txt)
+            f_l(8, "Temps restant", f_duree(al_lim - timenow) + " (sortie " + f_h(al_lim) + ")", k_txt)
+        else
+            vu   = al_dir != 0
+            pale = color.new(k_txt, 50)
+            f_titre(0, titre + "  ·  signal " + (vu ? (f_j(al_t0) == f_j(timenow) ? "" : f_j(al_t0) + " ") + f_h(al_t0) : "–"), k_or, k_fond, sz)
+            f_titre(1, not vu ? "EN ATTENTE" : "TERMINÉ · " + (fin == 1 ? "stop touché" : fin == 2 ? "objectif touché" : fin == 3 ? "stop ou objectif touché" : fin == 4 ? "heure de sortie" : "fin de fenêtre"), k_txt, k_gris, szG)
+            f_titre(2, not vu ? "–" : al_dir > 0 ? "LONG" : "SHORT", pale, k_fond, szG)
+            f_l(4, "Stop", vu ? f_px(al_s) : "–", pale)
+            f_l(5, "Objectif", vu ? f_px(al_t) : "–", pale)
+            f_l(6, "RR maintenant", "–", pale)
+            f_l(7, "Prix limite", "–", pale)
+            f_l(8, "Temps restant", "–", pale)
+        f_l(3, "Risque par trade", str.tostring(ai_risk, "#") + " $", k_txt)
+        f_l(9, "Créneau", f_crTxt(cr), k_txt)
+        table.cell_set_bgcolor(tb, 1, 9, f_crCol(cr))
+        f_l(10, "Calculé à", str.format_time(timenow, "HH:mm:ss", "Europe/Paris"), color.new(k_txt, 40))
