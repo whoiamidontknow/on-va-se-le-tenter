@@ -403,7 +403,7 @@ c_txt  = #787B86
 f_px(float v) => str.tostring(v, format.mintick)
 f_sg(float v) => (v >= 0 ? "+" : "") + str.tostring(v, "#,##0")
 f_nom() => syminfo.ticker + " · " + (tf_2 ? "2 min" : "15 min")
-g_nom = tf_2 ? "GODLIKE PRIME" : "GODLIKE NO FILTER"
+g_nom = tf_2 ? "GODLIKE PRIME" : "GODLIKE"
 f_sortie(int t) =>
     zp = "Europe/Paris"
     zc = "America/Chicago"
