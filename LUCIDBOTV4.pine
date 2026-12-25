@@ -1,0 +1,700 @@
+//@version=6
+// ══════════════════════════════════════════════════════════════
+// LUCIDBOT V4 (25/12/2026) : le moteur de signaux d'ARGOS V2 (lecture « comme les alertes », aucune donnée future)
+// et les ordres PickMyTrade de LucidBot V3. Remplace V2 et V3, qui restent dans le dossier sans modification.
+//
+// GRAPHIQUES : MNQ1! et MES1!, Heikin Ashi, 2 min. Un graphique et une alerte par indice, même compte.
+//   2 min = F15 b GODLIKE. 15 min = GODLIKE (autre compte : un compte = un signal).
+// SIGNAUX : toute la chaîne du 56 tourne, comme dans la 5669 ; un « 56 seul » ou un signal hors créneau occupe la
+//   place en silence. Seuls les GODLIKE du créneau choisi donnent un ordre.
+// RISQUE (STRATEGIE_V2.md) : Évaluation 400 $ en 2 min et 700 $ en 15 min, Funded 300 $ et 600 $. Stop et objectif
+//   de l'alerte : 3 ATR et 0,6667 R. Un micro qui dépasse le risque : trade laissé.
+//   Un graphique ne voit pas l'autre. « Autre indice » sur Auto donne donc MNQ à plein risque et MES à moitié : les
+//   deux ouverts ensemble ne dépassent jamais une fois et demie le risque, comme dans la règle.
+// ARRÊT DU JOUR, par graphique : MNQ 2 SL, MES 1 SL, plus la perte et le gain maximum réglés.
+// ORDRES : « Envoyer les ordres » décoché par défaut, aucun jeton dans le fichier. Ne jamais publier ce script.
+// ALERTE : condition = cette stratégie, « Exécution des ordres uniquement », message
+//   {{strategy.order.alert_message}}, webhook = adresse PickMyTrade. La créer compte et graphique à plat.
+//   Après TOUT changement de réglage : supprimer l'alerte et la recréer.
+// LIMITES : le tableau et le testeur montrent la simulation. Les vrais prix et la vraie marge sont chez le courtier.
+//   Le bot ne voit ni l'autre graphique, ni les trades pris à la main, ni les autres comptes.
+// ══════════════════════════════════════════════════════════════
+strategy("LucidBot V4", shorttitle="LUCIDBOT V4", overlay=true,
+     initial_capital=50000, currency=currency.USD,
+     default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=0,
+     commission_type=strategy.commission.cash_per_contract, commission_value=1.25,
+     slippage=1,
+     margin_long=1, margin_short=1,
+     process_orders_on_close=false, calc_on_every_tick=true, calc_on_order_fills=false,
+     fill_orders_on_standard_ohlc=true,
+     max_labels_count=500, max_lines_count=500, max_boxes_count=500)
+
+grp_w = "1. Ordres PickMyTrade"
+w_on  = input.bool(false, "Envoyer les ordres au courtier", group=grp_w, tooltip="Décoché : aucun ordre ne part, le tableau affiche ORDRES COUPÉS.")
+w_tok = input.string("", "Token PickMyTrade", group=grp_w, tooltip="À copier avec le bouton du générateur de PickMyTrade, jamais en le relisant à l'écran : une majuscule fausse suffit à tout bloquer.")
+w_acc = input.string("", "ID de compte", group=grp_w)
+w_symI = input.string("", "Symbole (vide = automatique)", group=grp_w, tooltip="Vide : MNQ1! sur le graphique MNQ, MES1! sur le graphique MES.")
+
+grp_r = "2. Risque"
+rk_mode  = input.string("Évaluation", "Mode", group=grp_r, options=["Évaluation", "Funded", "Libre"], tooltip="Évaluation : 400 $ en 2 min, 700 $ en 15 min. Funded : 300 $ et 600 $. Libre : le montant ci-dessous.")
+rk_libre = input.float(200, "Risque par trade en mode Libre ($)", group=grp_r, minval=10, step=10)
+rk_autre = input.string("Auto (MNQ plein, MES moitié)", "Autre indice sur le même compte", group=grp_r, options=["Auto (MNQ plein, MES moitié)", "Plein risque", "Moitié"], tooltip="Un graphique ne sait pas si l'autre indice est ouvert. Auto garde le total sous une fois et demie le risque.")
+rk_marge = input.float(1785, "Marge avant la perte max ($)", group=grp_r, minval=0, step=5, tooltip="Solde moins plancher, à la date ci-dessous. Le bot la suit ensuite avec ses propres trades, sur ce graphique seulement. À remettre à jour avant de recréer l'alerte.")
+rk_dep   = input.time(timestamp("2027-01-04T00:00:00+01:00"), "Date de cette marge", group=grp_r)
+rk_seuil = input.float(1250, "Moitié du risque sous cette marge ($)", group=grp_r, minval=0, step=50)
+rk_qmax  = input.int(40, "Micros maximum", group=grp_r, minval=1, maxval=60, tooltip="40 = maximum d'un Lucid Flex 50k. Mettre 1 pour les premiers trades de contrôle.")
+
+grp_j = "3. Journée"
+jr_plage = input.string("15h30 → 22h", "Créneau", group=grp_j, options=["15h30 → 22h", "9h → 22h"], tooltip="Le créneau 9h-15h30 est en test sur l'Apex.")
+jr_ven   = input.bool(true, "Vendredi : rien de nouveau après 16h30", group=grp_j)
+jr_fer   = input.text_area("2026-12-24, 2026-12-25, 2026-12-31, 2027-01-01, 2027-01-18, 2027-02-15, 2027-03-26, 2027-05-31, 2027-06-18, 2027-07-05, 2027-09-06, 2027-11-25, 2027-11-26, 2027-12-24", "Jours sans trade (AAAA-MM-JJ)", group=grp_j, tooltip="Fériés et séances raccourcies, à vérifier sur le calendrier du CME.")
+jr_sl    = input.string("Auto (MNQ 2, MES 1)", "Arrêt du jour après", group=grp_j, options=["Auto (MNQ 2, MES 1)", "1 SL", "2 SL", "Jamais"])
+jr_perte = input.float(800, "Arrêt du jour à cette perte ($, 0 = jamais)", group=grp_j, minval=0, step=50)
+jr_gain  = input.float(1000, "Arrêt du jour à ce gain en Évaluation ($, 0 = jamais)", group=grp_j, minval=0, step=50)
+bot_fin  = input.int(1540, "À plat avant (heure de Chicago, HHMM)", group=grp_j, minval=1200, maxval=1558, tooltip="Lucid ferme à 15h45 Chicago : 1540. FundedNext Futures ferme à 15h10 : mettre 1505. Suit les changements d'heure américains.")
+
+grp_a = "4. Affichage"
+ai_tab = input.bool(true, "Afficher le tableau", group=grp_a)
+ai_pos = input.string("Haut centre", "Position du tableau", group=grp_a, options=["Haut centre", "Haut droite", "Milieu droite", "Bas droite", "Haut gauche", "Bas gauche"])
+ai_sz  = input.string("Normal", "Taille du texte", group=grp_a, options=["Petit", "Normal", "Grand"])
+aff_fl = input.bool(true, "Flèches", group=grp_a)
+k_fond = #0B1426
+k_txt  = #F1E9D2
+k_or   = #B79A63
+k_vert = #1F4D3A
+k_bord = #6B1F2B
+k_oran = #A8672F
+k_gris = #3A4356
+
+// ══════════════════════════════════════════════════════════════
+// MOTEUR DE SIGNAUX : recopié de TESTFIREWALL.pine (STRABOT V2) = ARGOS_V2.pine, lecture « comme les alertes ».
+// Seule différence : l'heure de fin de séance suit « À plat avant ». Ne rien modifier ici seul.
+// ══════════════════════════════════════════════════════════════
+e_sigOn  = true
+e_moyen  = true
+e_heiOn  = true
+e_tlOn   = true
+e_lvlOn  = true
+e_clxOn  = true
+e_divOn  = true
+e_divX   = 2.5
+e_lvlAs  = true
+e_lvlLd  = true
+e_lvlUs  = true
+e_lvlMon = true
+gd_k     = 0.025
+f_eMax   = 0.6
+x_atrLen = 14
+x_atrK   = 3.0
+x_tpR    = 0.6667
+x_tBar   = 16
+x_pfOn   = true
+x_fenOn  = true
+x_fen    = "0020-2215"
+lv_vrai  = false
+nv_sesOn = false
+r_tick = ticker.new(syminfo.prefix, syminfo.ticker, syminfo.session, adjustment.none, backadjustment.inherit, settlement_as_close.inherit)
+[r_o, r_h, r_l, r_c] = request.security(r_tick, timeframe.period, [open, high, low, close])
+r_tr  = na(r_c[1]) ? r_h - r_l : math.max(r_h - r_l, math.abs(r_h - r_c[1]), math.abs(r_l - r_c[1]))
+r_atr = ta.rma(r_tr, x_atrLen)
+hei_ohlc4_src = (open + high + low + close) / 4
+hei_exact    = ta.ema(hei_ohlc4_src, 4) > ta.ema(hei_ohlc4_src, 32)
+col_bull     = hei_exact
+hei_bull_flip = bar_index > 0 and col_bull     and not col_bull[1]
+hei_bear_flip = bar_index > 0 and not col_bull and     col_bull[1]
+ema_m1 = ta.ema(close, 50)
+bo_marge  = 3
+bo_us830  = true
+bo_us1000 = true
+bo_openUS = false
+bo_openEU = false
+bo_fomc   = false
+f_bo_pres(tz, hh, mm) =>
+    math.abs((hour(time, tz) * 60 + minute(time, tz)) - (hh * 60 + mm)) <= bo_marge
+f_sg_news() =>
+    ny = "America/New_York"
+    bool hit = false
+    if timeframe.isintraday
+        if bo_us830 and f_bo_pres(ny, 8, 30)
+            hit := true
+        if bo_us1000 and f_bo_pres(ny, 10, 0)
+            hit := true
+        if bo_openUS and f_bo_pres(ny, 9, 30)
+            hit := true
+        if bo_openEU and f_bo_pres("Europe/Paris", 9, 0)
+            hit := true
+        if bo_fomc and dayofweek(time, ny) == dayofweek.wednesday and f_bo_pres(ny, 14, 0)
+            hit := true
+    hit
+sg_force = 18
+sg_filter = true
+sg_v9     = true
+sg_sha = ta.ema(ohlc4, 4)
+sg_heiBull = sg_sha > ta.ema(ohlc4, 32)
+sg_ema50 = ta.ema(close, 50)
+[sg_diP, sg_diM, sg_adx] = ta.dmi(14, 14)
+sg_scoreMin = 50
+sg_atr   = ta.atr(14)
+sg_rng   = high - low
+sg_rngS  = math.max(sg_rng, syminfo.mintick)
+sg_br    = math.min(math.abs(close - open) / sg_rngS / 0.5, 1.0)
+sg_cpos  = sg_heiBull ? (close - low) / sg_rngS : (high - close) / sg_rngS
+sg_awick = sg_heiBull ? (high - close) / sg_rngS : (close - low) / sg_rngS
+sg_sStr  = (sg_br + (1.0 - math.min(sg_awick / 0.35, 1.0)) + math.min(sg_cpos / 0.67, 1.0)) / 3.0
+sg_sMom  = math.min(sg_rng / math.max(0.5 * sg_atr, syminfo.mintick), 1.0)
+sg_volMa = ta.sma(volume, 20)
+sg_sVol  = sg_volMa > 0 ? math.min(volume / sg_volMa, 1.0) : 0.0
+sg_sGap  = math.min(math.abs(open - close[1]) / math.max(0.3 * sg_atr, syminfo.mintick), 1.0)
+sg_score = (sg_sStr + sg_sMom + sg_sVol + sg_sGap) / 4.0 * 100.0
+sg_newsBar = sg_filter and f_sg_news()
+var int sg_run = 0
+sg_run := bar_index == 0 ? 1 : sg_heiBull == sg_heiBull[1] ? sg_run + 1 : 1
+sg_ema60  = ta.ema(close, 60)
+sg_dBand  = sg_heiBull ? (close - math.max(sg_ema50, sg_ema60)) / sg_atr : (math.min(sg_ema50, sg_ema60) - close) / sg_atr
+sg_conv   = sg_dBand >= 0.3 or volume >= sg_volMa
+sg_satur  = sg_rng >= 0.5 * sg_atr or sg_cpos >= 0.67
+sg_base   = sg_run == 2 and sg_adx >= sg_force and (sg_heiBull ? close > sg_ema50 : close < sg_ema50) and sg_conv and (not sg_v9 or sg_satur) and not sg_newsBar
+sg_isFort = sg_score >= sg_scoreMin
+sg_long   = sg_base and sg_heiBull and sg_isFort
+sg_short  = sg_base and not sg_heiBull and sg_isFort
+sg_longM  = sg_base and sg_heiBull and not sg_isFort and sg_score >= sg_force
+sg_shortM = sg_base and not sg_heiBull and not sg_isFort and sg_score >= sg_force
+max_bars_back(high, 5000)
+max_bars_back(low, 5000)
+tl_bars   = 10
+tl_bufPct = 0.1
+tl_nT     = 3
+tl_newH   = 100
+tl_brkSrc = "Mèche + tampon"
+tl_buf    = tl_bufPct / 100.0
+tl_usePiv = true
+tl_everyB = true
+tl_f_val(x1, y1, x2, y2, x) =>
+    y1 + (y2 - y1) / (x2 - x1) * (x - x1)
+tl_ph = ta.pivothigh(high, tl_bars, tl_bars)
+var float tl_rAncH = na
+var int   tl_rAncB = na
+var float tl_rX1 = na
+var float tl_rY1 = na
+var float tl_rX2 = na
+var float tl_rY2 = na
+var int   tl_rTouch = 0
+var int   tl_rValidAt = na
+var bool  tl_rActive = false
+var float tl_rLastH = na
+var int   tl_rLastB = na
+bool tl_rNewPiv = false
+if not na(tl_ph) and (na(tl_rAncH) or tl_ph > tl_rAncH or bar_index - tl_rAncB > tl_newH)
+    tl_rAncH := tl_ph
+    tl_rAncB := bar_index - tl_bars
+    tl_rLastH := na
+    tl_rLastB := na
+else if not na(tl_ph) and bar_index - tl_bars > tl_rAncB and tl_ph < tl_rAncH
+    tl_rLastH := tl_ph
+    tl_rLastB := bar_index - tl_bars
+    tl_rNewPiv := true
+float tl_rCH = na
+int   tl_rCB = na
+if not na(tl_rAncH)
+    if tl_usePiv
+        if not na(tl_rLastB) and (tl_everyB ? high < tl_rAncH : tl_rNewPiv)
+            tl_rCH := tl_rLastH
+            tl_rCB := tl_rLastB
+    else
+        if high < tl_rAncH and bar_index > tl_rAncB
+            tl_rCH := high
+            tl_rCB := bar_index
+if not na(tl_rCB) and bar_index - tl_rAncB < 4900
+    int  tl_tc = 0
+    bool tl_ok = true
+    for i = 0 to bar_index - tl_rAncB
+        tl_p = tl_f_val(float(tl_rAncB), tl_rAncH, float(tl_rCB), tl_rCH, float(bar_index - i))
+        if high[i] > tl_p * (1 + tl_buf)
+            tl_ok := false
+            break
+        if high[i] >= tl_p * (1 - tl_buf)
+            tl_tc += 1
+    if tl_ok and tl_tc >= tl_nT and (na(tl_rX1) or tl_rX1 != float(tl_rAncB) or tl_rX2 != float(tl_rCB))
+        tl_rX1 := float(tl_rAncB)
+        tl_rY1 := tl_rAncH
+        tl_rX2 := float(tl_rCB)
+        tl_rY2 := tl_rCH
+        tl_rTouch := tl_tc
+        tl_rValidAt := bar_index
+        tl_rActive := true
+tl_pl = ta.pivotlow(low, tl_bars, tl_bars)
+var float tl_sAncL = na
+var int   tl_sAncB = na
+var float tl_sX1 = na
+var float tl_sY1 = na
+var float tl_sX2 = na
+var float tl_sY2 = na
+var int   tl_sTouch = 0
+var int   tl_sValidAt = na
+var bool  tl_sActive = false
+var float tl_sLastL = na
+var int   tl_sLastB = na
+bool tl_sNewPiv = false
+if not na(tl_pl) and (na(tl_sAncL) or tl_pl < tl_sAncL or bar_index - tl_sAncB > tl_newH)
+    tl_sAncL := tl_pl
+    tl_sAncB := bar_index - tl_bars
+    tl_sLastL := na
+    tl_sLastB := na
+else if not na(tl_pl) and bar_index - tl_bars > tl_sAncB and tl_pl > tl_sAncL
+    tl_sLastL := tl_pl
+    tl_sLastB := bar_index - tl_bars
+    tl_sNewPiv := true
+float tl_sCL = na
+int   tl_sCB = na
+if not na(tl_sAncL)
+    if tl_usePiv
+        if not na(tl_sLastB) and (tl_everyB ? low > tl_sAncL : tl_sNewPiv)
+            tl_sCL := tl_sLastL
+            tl_sCB := tl_sLastB
+    else
+        if low > tl_sAncL and bar_index > tl_sAncB
+            tl_sCL := low
+            tl_sCB := bar_index
+if not na(tl_sCB) and bar_index - tl_sAncB < 4900
+    int  tl_tc2 = 0
+    bool tl_ok2 = true
+    for i = 0 to bar_index - tl_sAncB
+        tl_p = tl_f_val(float(tl_sAncB), tl_sAncL, float(tl_sCB), tl_sCL, float(bar_index - i))
+        if low[i] < tl_p * (1 - tl_buf)
+            tl_ok2 := false
+            break
+        if low[i] <= tl_p * (1 + tl_buf)
+            tl_tc2 += 1
+    if tl_ok2 and tl_tc2 >= tl_nT and (na(tl_sX1) or tl_sX1 != float(tl_sAncB) or tl_sX2 != float(tl_sCB))
+        tl_sX1 := float(tl_sAncB)
+        tl_sY1 := tl_sAncL
+        tl_sX2 := float(tl_sCB)
+        tl_sY2 := tl_sCL
+        tl_sTouch := tl_tc2
+        tl_sValidAt := bar_index
+        tl_sActive := true
+bool tl_rBreak = false
+bool tl_sBreak = false
+if tl_rActive and not na(tl_rX1) and bar_index > tl_rValidAt
+    tl_rv = tl_f_val(tl_rX1, tl_rY1, tl_rX2, tl_rY2, bar_index)
+    if (tl_brkSrc == "Mèche + tampon" ? high > tl_rv * (1 + tl_buf) : tl_brkSrc == "Corps entier au-delà" ? math.min(open, close) > tl_rv : close > tl_rv)
+        tl_rBreak := true
+        tl_rActive := false
+if tl_sActive and not na(tl_sX1) and bar_index > tl_sValidAt
+    tl_sv = tl_f_val(tl_sX1, tl_sY1, tl_sX2, tl_sY2, bar_index)
+    if (tl_brkSrc == "Mèche + tampon" ? low < tl_sv * (1 - tl_buf) : tl_brkSrc == "Corps entier au-delà" ? math.max(open, close) < tl_sv : close < tl_sv)
+        tl_sBreak := true
+        tl_sActive := false
+clx_buyBody = 0.55
+clx_buyVol  = 1.5
+clx_selBody = 0.65
+clx_selVol  = 2.0
+clx_volLen  = 20
+clx_rg   = high - low
+clx_eps  = syminfo.mintick / 100.0
+clx_body = clx_rg > 0 ? (close - open) / clx_rg : 0.0
+clx_vma  = ta.sma(volume, clx_volLen)
+clx_vr   = clx_vma > 0 ? volume / clx_vma : 0.0
+clx_ok   = chart.is_heikinashi
+clx_buy  = clx_ok and clx_rg > 0 and clx_vma > 0 and (open - low) <= clx_eps
+             and clx_body >= clx_buyBody and clx_vr >= clx_buyVol
+clx_sell = clx_ok and clx_rg > 0 and clx_vma > 0 and (high - open) <= clx_eps
+             and -clx_body >= clx_selBody and clx_vr >= clx_selVol
+lv_hi   = lv_vrai ? r_h : high
+lv_lo   = lv_vrai ? r_l : low
+lv_cl   = lv_vrai ? r_c : close
+mhl_def  = "Lundi 00:00 → mardi 07:30 (Paris)"
+mhl_finH = 7
+mhl_finM = 30
+lv_brk   = "Clôture"
+mhl_fen   = mhl_def == "Lundi 00:00 → mardi 07:30 (Paris)"
+mhl_dowP  = dayofweek(time, "Europe/Paris")
+mhl_minP  = hour(time, "Europe/Paris") * 60 + minute(time, "Europe/Paris")
+mhl_inFen = mhl_dowP == dayofweek.monday or (mhl_dowP == dayofweek.tuesday and mhl_minP < mhl_finH * 60 + mhl_finM)
+mhl_isMon = mhl_fen ? mhl_inFen : mhl_def == "Lundi calendaire (UTC)" ? dayofweek(time, "UTC") == dayofweek.monday : mhl_def == "Lundi calendaire (Paris)" ? dayofweek(time, "Europe/Paris") == dayofweek.monday : dayofweek(time_tradingday, "UTC") == dayofweek.monday
+mhl_new   = mhl_isMon and not mhl_isMon[1]
+mhl_fin   = not mhl_isMon and mhl_isMon[1]
+var float mhl_h = na
+var float mhl_l = na
+var bool  mhl_pret = false
+var bool  mhl_hautFait = false
+var bool  mhl_basFait  = false
+bool mhl_brkUp = false
+bool mhl_brkDn = false
+if timeframe.isintraday
+    if mhl_new
+        mhl_h := lv_hi
+        mhl_l := lv_lo
+        mhl_pret := false
+    else if mhl_isMon and not na(mhl_h)
+        mhl_h := math.max(mhl_h, lv_hi)
+        mhl_l := math.min(mhl_l, lv_lo)
+    if mhl_fin and not na(mhl_h)
+        mhl_pret := true
+        mhl_hautFait := false
+        mhl_basFait  := false
+    if mhl_pret and not mhl_isMon
+        if not mhl_hautFait and (lv_brk == "Clôture" ? lv_cl > mhl_h : lv_hi > mhl_h)
+            mhl_brkUp := true
+            mhl_hautFait := true
+        if not mhl_basFait and (lv_brk == "Clôture" ? lv_cl < mhl_l : lv_lo < mhl_l)
+            mhl_brkDn := true
+            mhl_basFait := true
+ses_days  = 2
+ses_asSes = "0900-1530"
+ses_ldSes = "0800-1630"
+ses_usSes = "0930-1600"
+var int ses_dayN = 0
+if ta.change(time("D")) != 0
+    ses_dayN += 1
+f_ses(_on, _sess, _tz, _sig) =>
+    inS = not na(time(timeframe.period, _sess, _tz))
+    var float h  = na
+    var float l  = na
+    var bool  run = false
+    var int   jour = na
+    var array<float> prx = array.new_float()
+    var array<bool>  hiF = array.new_bool()
+    var array<int>   age = array.new_int()
+    bool up = false
+    bool dn = false
+    actif = _on and timeframe.isintraday
+    if actif
+        if not inS and inS[1] and run
+            array.push(prx, h), array.push(hiF, true),  array.push(age, jour)
+            array.push(prx, l), array.push(hiF, false), array.push(age, jour)
+            run := false
+        if inS and not inS[1]
+            jour := ses_dayN
+            h := lv_hi
+            l := lv_lo
+            run := true
+        else if inS and run
+            h := math.max(h, lv_hi)
+            l := math.min(l, lv_lo)
+        if array.size(prx) > 0
+            for i = array.size(prx) - 1 to 0
+                p  = array.get(prx, i)
+                hi = array.get(hiF, i)
+                vieux = array.get(age, i) <= ses_dayN - ses_days
+                traverse = lv_brk == "Clôture" ? (hi ? lv_cl > p : lv_cl < p) : (hi ? lv_hi > p : lv_lo < p)
+                if vieux or traverse
+                    if traverse and not vieux and _sig
+                        if hi
+                            up := true
+                        else
+                            dn := true
+                    array.remove(prx, i), array.remove(hiF, i), array.remove(age, i)
+    [up, dn, prx, hiF]
+[ses_asUp, ses_asDn, ses_asP, ses_asH] = f_ses((e_lvlOn and e_lvlAs) or nv_sesOn, ses_asSes, "Asia/Tokyo",       e_lvlOn and e_lvlAs)
+[ses_ldUp, ses_ldDn, ses_ldP, ses_ldH] = f_ses((e_lvlOn and e_lvlLd) or nv_sesOn, ses_ldSes, "Europe/London",    e_lvlOn and e_lvlLd)
+[ses_usUp, ses_usDn, ses_usP, ses_usH] = f_ses((e_lvlOn and e_lvlUs) or nv_sesOn, ses_usSes, "America/New_York", e_lvlOn and e_lvlUs)
+lvl_up = ses_asUp or ses_ldUp or ses_usUp or (e_lvlMon and mhl_brkUp)
+lvl_dn = ses_asDn or ses_ldDn or ses_usDn or (e_lvlMon and mhl_brkDn)
+dv_ec  = (r_c - sg_ema50) / r_atr
+dv_rsi = ta.rsi(close, 14)
+dv_hh  = ta.highest(r_h, 20)
+dv_ll  = ta.lowest(r_l, 20)
+dv_rH3 = ta.highest(dv_rsi, 3)
+dv_rHp = ta.highest(dv_rsi[3], 17)
+dv_rL3 = ta.lowest(dv_rsi, 3)
+dv_rLp = ta.lowest(dv_rsi[3], 17)
+dv_eH  = ta.highest(dv_ec, 3)
+dv_eL  = ta.lowest(dv_ec, 3)
+dv_sh  = math.max(r_h, r_h[1]) >= dv_hh and dv_rH3 < dv_rHp and r_c < r_o and dv_eH >= e_divX
+dv_lo  = math.min(r_l, r_l[1]) <= dv_ll and dv_rL3 > dv_rLp and r_c > r_o and dv_eL <= -e_divX
+sig_long  = (e_sigOn and (sg_long  or (e_moyen and sg_longM)))  or (e_heiOn and hei_bull_flip) or (e_tlOn and tl_rBreak) or (e_lvlOn and lvl_up) or (e_clxOn and clx_buy) or (e_divOn and dv_lo)
+sig_short = (e_sigOn and (sg_short or (e_moyen and sg_shortM))) or (e_heiOn and hei_bear_flip) or (e_tlOn and tl_sBreak) or (e_lvlOn and lvl_dn) or (e_clxOn and clx_sell) or (e_divOn and dv_sh)
+f_minParis(t) => hour(t, "Europe/Paris") * 60 + minute(t, "Europe/Paris")
+f_minChi(t) => hour(t, "America/Chicago") * 60 + minute(t, "America/Chicago")
+pf_min    = f_minChi(time_close)
+pf_apres  = x_pfOn and timeframe.isintraday and pf_min + timeframe.in_seconds() / 60 > int(bot_fin / 100) * 60 + bot_fin % 100 and pf_min <= 17 * 60
+fen_fin   = str.tonumber(str.substring(x_fen, 5, 7)) * 60 + str.tonumber(str.substring(x_fen, 7, 9))
+fen_in    = not na(time(timeframe.period, x_fen, "Europe/Paris"))
+fen_apres = x_fenOn and timeframe.isintraday and (not fen_in or f_minParis(time_close) >= fen_fin)
+jr_e     = math.round((close - ema_m1) / sg_atr * 10) / 10
+f_fiForming(simple string tf, float haO, float haCp, float atrP) =>
+    var float fo = na
+    var float fh = na
+    var float fl = na
+    if timeframe.change(tf) or na(fo)
+        fo := r_o
+        fh := r_h
+        fl := r_l
+    else
+        fh := math.max(fh, r_h)
+        fl := math.min(fl, r_l)
+    haC = (fo + fh + fl + r_c) / 4
+    haH = math.max(fh, haO, haC)
+    haL = math.min(fl, haO, haC)
+    trg = na(haCp) ? haH - haL : math.max(haH - haL, math.abs(haH - haCp), math.abs(haL - haCp))
+    atrF = na(atrP) ? na : (atrP * 13 + trg) / 14
+    [haC - haO, atrF]
+[fi1o, fi1cp, fi1a] = request.security(syminfo.tickerid, "60",  [open, close[1], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+[fi4o, fi4cp, fi4a] = request.security(syminfo.tickerid, "240", [open, close[1], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+[fi1b, fi1t] = f_fiForming("60", fi1o, fi1cp, fi1a)
+[fi4b, fi4t] = f_fiForming("240", fi4o, fi4cp, fi4a)
+[fi15o, fi15cp, fi15a] = request.security(syminfo.tickerid, "15", [open, close[1], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+[fi15b, fi15t] = f_fiForming("15", fi15o, fi15cp, fi15a)
+tf_2  = timeframe.in_seconds() == 120
+tf_15 = timeframe.in_seconds() == 900
+f15b_L = fi15b > 0
+f15b_S = fi15b <= 0
+fin_apres = pf_apres or fen_apres
+commun_ok = not fin_apres and not na(r_atr) and not na(r_c)
+co_L = sig_long  and not sig_short and commun_ok and jr_e <= f_eMax
+co_S = sig_short and not sig_long  and commun_ok and jr_e >= -f_eMax
+D_L  = fi1b > 0  and fi4b > 0
+D_S  = fi1b <= 0 and fi4b <= 0
+gd_L = fi1b >= gd_k * fi1t and fi4b >= gd_k * fi4t
+gd_S = fi1b <= -gd_k * fi1t and fi4b <= -gd_k * fi4t
+
+// ══════════════════════════════════════════════════════════════
+// RISQUE ET JOURNÉE
+// ══════════════════════════════════════════════════════════════
+a_n  = 50
+mt   = syminfo.mintick
+es   = syminfo.root == "MES"
+pv   = es ? 5.0 : syminfo.root == "MNQ" ? 2.0 : na      // $ par point et par micro
+ok_g = chart.is_heikinashi and (tf_2 or tf_15) and not na(pv)
+c_risk = #F44336
+c_gain = #4CAF50
+c_txt  = #787B86
+f_px(float v) => str.tostring(v, format.mintick)
+f_sg(float v) => (v >= 0 ? "+" : "−") + str.tostring(math.abs(v), "#,##0")
+
+rk_plein = rk_mode == "Libre" ? rk_libre : rk_mode == "Évaluation" ? (tf_2 ? 400.0 : 700.0) : (tf_2 ? 300.0 : 600.0)
+rk_moit  = rk_autre == "Moitié" or (rk_autre == "Auto (MNQ plein, MES moitié)" and es)
+sl_max   = jr_sl == "Jamais" ? 0 : jr_sl == "1 SL" ? 1 : jr_sl == "2 SL" ? 2 : es ? 1 : 2
+
+var float mg   = rk_marge      // marge suivie depuis rk_dep, 2 000 $ au plus (plancher de fin de journée)
+var int   j_sl = 0             // SL du jour
+var float j_pl = 0.0           // résultat du jour
+var int   j_n  = 0             // trades terminés du jour
+nouv_j = ta.change(dayofmonth(time, "Europe/Paris")) != 0
+if nouv_j
+    j_sl := 0
+    j_pl := 0.0
+    j_n  := 0
+
+// moitié une seule fois, même si les deux raisons sont vraies
+f_risque() => rk_moit or mg < rk_seuil ? rk_plein / 2 : rk_plein
+f_tq(float dist) =>
+    r1 = dist * pv
+    na(r1) or r1 <= 0 ? 0 : math.min(int(math.floor(f_risque() / r1)), rk_qmax)
+// 0 = on trade, sinon la raison de l'arrêt du jour
+f_arret() =>
+    sl_max > 0 and j_sl >= sl_max ? 1 : jr_perte > 0 and j_pl <= -jr_perte ? 2 : rk_mode == "Évaluation" and jr_gain > 0 and j_pl >= jr_gain ? 3 : 0
+f_arTxt(int a) => a == 1 ? str.tostring(sl_max) + " SL" : a == 2 ? "perte du jour" : "objectif du jour"
+// 0 hors créneau, 1 créneau, 3 vendredi après 16h30, 4 jour sans trade
+f_cren(int t) =>
+    m  = f_minParis(t)
+    dw = dayofweek(t, "Europe/Paris")
+    we = dw == dayofweek.saturday or dw == dayofweek.sunday
+    str.contains(jr_fer, str.format_time(t, "yyyy-MM-dd", "Europe/Paris")) ? 4 :
+         jr_ven and dw == dayofweek.friday and m >= 16 * 60 + 30 ? 3 :
+         not we and m >= (jr_plage == "9h → 22h" ? 9 * 60 : 15 * 60 + 30) and m < 22 * 60 ? 1 : 0
+f_crTxt(int c) => c == 4 ? "Jour sans trade" : c == 3 ? "Vendredi après 16h30" : c == 1 ? jr_plage : "Hors créneau"
+// heure de sortie : 16 bougies, avancée à 22h15 Paris ou à « À plat avant »
+f_sortie(int t) =>
+    zp = "Europe/Paris"
+    zc = "America/Chicago"
+    int s = t + x_tBar * timeframe.in_seconds() * 1000
+    fP = timestamp(zp, year(t, zp), month(t, zp), dayofmonth(t, zp), 22, 15)
+    fC = timestamp(zc, year(t, zc), month(t, zc), dayofmonth(t, zc), int(bot_fin / 100), bot_fin % 100)
+    if fP > t
+        s := math.min(s, fP)
+    if fC > t
+        s := math.min(s, fC)
+    s
+
+// ══════════════════════════════════════════════════════════════
+// MESSAGES PICKMYTRADE : mêmes champs que LucidBot V3 (format vérifié en réel les 10 et 17/11/2026).
+// « dollar_sl » et « dollar_tp » sont des distances en POINTS.
+// ══════════════════════════════════════════════════════════════
+w_sym = w_symI == "" ? syminfo.root + "1!" : w_symI
+w_ok  = w_on and w_tok != "" and w_acc != ""
+f_wHead(string data, int q) =>
+    '{"symbol":"' + w_sym + '","strategy_name":"LucidBot","date":"' + str.format_time(timenow, "yyyy-MM-dd'T'HH:mm:ss'Z'", "UTC") + '","data":"' + data + '","quantity":' + str.tostring(q) + ',"price":' + f_px(r_c)
+f_wTail() =>
+    ',"token":"' + w_tok + '","multiple_accounts":[{"token":"' + w_tok +
+     '","account_id":"' + w_acc + '","risk_percentage":0,"quantity_multiplier":1}]}'
+f_wEntree(int d, int q, float distSL, float distTP) =>
+    f_wHead(d > 0 ? "long" : "short", q) + ',"risk_percentage":0,"dollar_sl":' + f_px(distSL) + ',"dollar_tp":' + f_px(distTP) + ',"percentage_sl":0,"percentage_tp":0,"sl":0,"tp":0,"trail":0,"trail_stop":0,"trail_trigger":0,"trail_freq":0,"update_sl":false,"update_tp":false,"breakeven":0,"breakeven_offset":0,"pyramid":false,"same_direction_ignore":true,"reverse_order_close":false' + f_wTail()
+f_wFlat() =>
+    f_wHead("close", 0) + f_wTail()
+
+// ══════════════════════════════════════════════════════════════
+// MOTEUR DE TRADES : un trade à la fois, à la clôture des bougies (même code que STRABOT V2)
+// ══════════════════════════════════════════════════════════════
+var int    m_q  = 0            // micros
+var int    m_d  = 0            // sens du trade qui occupe la place
+var bool   m_v  = false        // trade du bot (sinon il occupe la place en silence)
+var float  m_x  = na           // distance du stop
+var float  m_p  = na
+var int    m_b  = na
+var string m_s  = ""
+var float  m_e0 = na
+var float  m_s0 = na
+var float  m_t0 = na
+var int    m_l  = na           // heure de sortie au plus tard
+var string d_tx = "–"          // dernier trade du bot, ou dernier signal laissé
+var box    m_bR = na
+var box    m_bT = na
+var line   m_lE = na
+var array<box>  l_bx = array.new<box>()
+var array<line> l_ln = array.new<line>()
+bool sortie_marq = false
+bool entree_L = false
+bool entree_S = false
+
+if m_d != 0 and barstate.isconfirmed
+    if na(m_b)
+        m_b := bar_index
+        m_p := r_o + m_d * mt
+    if m_v
+        box.set_right(m_bR, bar_index)
+        box.set_right(m_bT, bar_index)
+        line.set_x2(m_lE, bar_index)
+    prem = bar_index == m_b
+    nS = prem ? math.max(1, math.round(m_x / mt)) : math.ceil(m_x / mt - 1e-6)
+    nT = prem ? math.max(1, math.round(x_tpR * m_x / mt)) : math.ceil(x_tpR * m_x / mt - 1e-6)
+    ps = m_p - m_d * nS * mt
+    pt = m_p + m_d * nT * mt
+    string so = ""
+    float  px = na
+    if m_s != ""
+        so := m_s
+        px := r_o - m_d * mt
+    else if not prem and m_d * (r_o - pt) >= 0
+        so := "objectif"
+        px := r_o
+    else if not prem and m_d * (ps - r_o) >= 0
+        so := "stop"
+        px := r_o - m_d * mt
+    else
+        cS = m_d > 0 ? r_l <= ps : r_h >= ps
+        cT = m_d > 0 ? r_h >= pt : r_l <= pt
+        hautAvant = r_h - r_o < r_o - r_l
+        if cT and (not cS or hautAvant == (m_d > 0))
+            so := "objectif"
+            px := pt
+        else if cS
+            so := "stop"
+            px := ps - m_d * mt
+    if so != ""
+        if m_v
+            gx = ((px - m_p) * m_d * pv - 2.5) * m_q
+            j_pl += gx
+            j_n  += 1
+            if so == "stop"
+                j_sl += 1
+            if time_close >= rk_dep
+                mg := math.min(2000.0, mg + gx)
+            d_tx := (m_d > 0 ? "long" : "short") + " · " + so + " · " + f_sg(gx) + " $"
+        m_d := 0
+        m_s := ""
+    else if fin_apres or bar_index - m_b + 1 >= x_tBar
+        m_s := "fin"
+        sortie_marq := m_v
+
+bool n_go = false
+if ok_g and barstate.isconfirmed and m_d == 0 and (co_L or co_S)
+    d  = co_L ? 1 : -1
+    if (d > 0 ? D_L : D_S) and (not tf_2 or (d > 0 ? f15b_L : f15b_S))
+        god  = (d > 0 ? gd_L : gd_S) and f_cren(time_close) == 1
+        ar   = f_arret()
+        m_d := d
+        m_x := x_atrK * r_atr
+        m_q := f_tq(m_x)
+        m_v := god and ar == 0 and m_q >= 1
+        m_p := na
+        m_b := na
+        m_s := ""
+        if god and not m_v
+            d_tx := (d > 0 ? "long" : "short") + " laissé · " + (ar > 0 ? "arrêt du jour" : "1 micro dépasse le risque")
+        if m_v
+            n_go := true
+            m_e0 := math.round_to_mintick(r_c)
+            m_s0 := math.round_to_mintick(r_c - d * m_x)
+            m_t0 := math.round_to_mintick(r_c + d * x_tpR * m_x)
+            m_l  := f_sortie(time_close)
+            entree_L := d > 0
+            entree_S := d < 0
+            m_bR := box.new(bar_index, math.max(m_e0, m_s0), bar_index + 1, math.min(m_e0, m_s0), border_color=color.new(c_risk, 55), bgcolor=color.new(c_risk, 82))
+            m_bT := box.new(bar_index, math.max(m_e0, m_t0), bar_index + 1, math.min(m_e0, m_t0), border_color=color.new(c_gain, 55), bgcolor=color.new(c_gain, 82))
+            m_lE := line.new(bar_index, m_e0, bar_index + 1, m_e0, color=c_txt, style=line.style_dotted, width=1)
+            array.push(l_bx, m_bR)
+            array.push(l_bx, m_bT)
+            array.push(l_ln, m_lE)
+            while array.size(l_ln) > a_n
+                line.delete(array.shift(l_ln))
+                box.delete(array.shift(l_bx))
+                box.delete(array.shift(l_bx))
+
+// ══════════════════════════════════════════════════════════════
+// ORDRES : chaque appel a son message ; rien ne part sans « Envoyer les ordres », token et compte
+// ══════════════════════════════════════════════════════════════
+pos = strategy.position_size
+var float o_x = na
+if barstate.isconfirmed and pos != 0
+    ds = pos > 0 ? 1 : -1
+    pe = strategy.position_avg_price
+    strategy.exit(ds > 0 ? "XL" : "XS", ds > 0 ? "L" : "S", stop=pe - ds * o_x, limit=pe + ds * x_tpR * o_x, comment_loss="stop", comment_profit="objectif", alert_message=f_wFlat(), disable_alert=not w_ok)
+    if fin_apres or bar_index - strategy.opentrades.entry_bar_index(0) + 1 >= x_tBar
+        strategy.close_all(comment="fin", alert_message=f_wFlat(), disable_alert=not w_ok)
+if n_go and pos == 0
+    o_x := m_x
+    strategy.entry(m_d > 0 ? "L" : "S", m_d > 0 ? strategy.long : strategy.short, qty=m_q, comment="GODLIKE " + str.tostring(m_q), alert_message=f_wEntree(m_d, m_q, m_x, x_tpR * m_x), disable_alert=not w_ok)
+    strategy.exit(m_d > 0 ? "XL" : "XS", m_d > 0 ? "L" : "S", loss=math.max(1, math.round(m_x / mt)), profit=math.max(1, math.round(x_tpR * m_x / mt)), comment_loss="stop", comment_profit="objectif", alert_message=f_wFlat(), disable_alert=not w_ok)
+
+// ══════════════════════════════════════════════════════════════
+// DESSINS ET TABLEAU
+// ══════════════════════════════════════════════════════════════
+plotshape(aff_fl and entree_L, "Entrée long",  style=shape.triangleup,   location=location.belowbar, color=color.new(#00C853, 0), size=size.small, text="L", textcolor=color.new(#00C853, 0))
+plotshape(aff_fl and entree_S, "Entrée short", style=shape.triangledown, location=location.abovebar, color=color.new(#D50000, 0), size=size.small, text="S", textcolor=color.new(#D50000, 0))
+plotshape(aff_fl and sortie_marq, "Sortie au temps", style=shape.xcross, location=location.abovebar, color=color.new(color.orange, 0), size=size.tiny)
+en_t = m_d != 0 and m_v
+plot(en_t ? m_e0 : na, "Entrée",   color=color.new(#2962FF, 0), style=plot.style_linebr, linewidth=2)
+plot(en_t ? m_s0 : na, "Stop",     color=color.new(#FF1744, 0), style=plot.style_linebr, linewidth=3)
+plot(en_t ? m_t0 : na, "Objectif", color=color.new(#00C853, 0), style=plot.style_linebr, linewidth=3)
+
+f_h(int t) => str.format_time(t, "HH:mm", "Europe/Paris")
+f_mic(int n) => str.tostring(n) + (n > 1 ? " micros" : " micro")
+p_tb = ai_pos == "Haut centre" ? position.top_center : ai_pos == "Haut droite" ? position.top_right : ai_pos == "Milieu droite" ? position.middle_right : ai_pos == "Bas droite" ? position.bottom_right : ai_pos == "Haut gauche" ? position.top_left : position.bottom_left
+sz   = ai_sz == "Petit" ? size.small : ai_sz == "Normal" ? size.normal : size.large
+szG  = ai_sz == "Petit" ? size.normal : ai_sz == "Normal" ? size.large : size.huge
+var table tb = table.new(p_tb, 2, 12, bgcolor=k_fond, border_width=1, border_color=color.from_gradient(30, 0, 100, k_fond, k_or), frame_width=1, frame_color=k_or)
+f_l(int r, string a, string v, color c) =>
+    table.cell(tb, 0, r, a, text_color=k_or, text_size=sz, text_halign=text.align_left, text_valign=text.align_center)
+    table.cell(tb, 1, r, v, text_color=c, text_size=sz, text_halign=text.align_right, text_valign=text.align_center)
+f_titre(int r, string a, color c, color fond, string taille) =>
+    table.cell(tb, 0, r, a, text_color=c, text_size=taille, bgcolor=fond)
+
+if barstate.isfirst and ai_tab
+    table.merge_cells(tb, 0, 0, 1, 0)
+    table.merge_cells(tb, 0, 1, 1, 1)
+    table.merge_cells(tb, 0, 2, 1, 2)
+if barstate.islast and ai_tab
+    table.clear(tb, 0, 3, 1, 11)
+    titre = "LUCIDBOT V4  ·  " + syminfo.root + (tf_2 ? "  ·  2 min F15 b" : tf_15 ? "  ·  15 min" : "")
+    f_titre(0, titre, k_or, k_fond, sz)
+    if not ok_g
+        f_titre(1, not chart.is_heikinashi ? "Passe le graphique en Heikin Ashi" : na(pv) ? "Le bot ne marche que sur MNQ et MES" : "Le bot ne marche qu'en 2 min et 15 min", k_txt, k_bord, sz)
+        f_titre(2, "Rien n'est calculé, aucun ordre", k_txt, k_fond, sz)
+    else
+        cr  = f_cren(timenow)
+        ar  = f_arret()
+        pale = color.new(k_txt, 50)
+        f_titre(1, en_t ? "EN POSITION" : ar > 0 ? "ARRÊTÉ POUR AUJOURD'HUI · " + f_arTxt(ar) : cr != 1 ? "EN PAUSE · " + f_crTxt(cr) : "PRÊT · attend un signal", k_txt, en_t ? k_vert : ar > 0 ? k_bord : k_gris, szG)
+        f_titre(2, en_t ? (m_d > 0 ? "LONG" : "SHORT") + "  ·  " + f_mic(m_q) + " · " + str.tostring(m_q * m_x * pv, "#") + " $" : "–", en_t ? k_txt : pale, k_fond, szG)
+        f_l(3, "Stop", en_t ? f_px(m_s0) : "–", en_t ? k_txt : pale)
+        f_l(4, "Objectif", en_t ? f_px(m_t0) : "–", en_t ? k_txt : pale)
+        f_l(5, "Sortie au plus tard", en_t ? f_h(m_l) : "–", en_t ? k_txt : pale)
+        f_l(6, "Risque du prochain", str.tostring(f_risque(), "#") + " $ · " + rk_mode + (f_risque() < rk_plein ? (rk_moit ? " · moitié (autre indice)" : " · moitié (marge)") : ""), k_txt)
+        f_l(7, "Aujourd'hui", str.tostring(j_n) + (j_n > 1 ? " trades · " : " trade · ") + str.tostring(j_sl) + " SL · " + f_sg(j_pl) + " $", k_txt)
+        f_l(8, "Marge estimée", str.tostring(mg, "#,##0") + " $", mg < rk_seuil ? k_oran : k_txt)
+        f_l(9, "Dernier", d_tx, k_txt)
+        f_l(10, "Ordres", w_ok ? "ENVOYÉS · " + w_sym : w_on ? "BLOQUÉS · token ou compte vide" : "COUPÉS", k_txt)
+        table.cell_set_bgcolor(tb, 1, 10, w_ok ? k_vert : k_bord)
+        f_l(11, "Calculé à", str.format_time(timenow, "HH:mm:ss", "Europe/Paris"), color.new(k_txt, 40))
