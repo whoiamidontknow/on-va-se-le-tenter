@@ -17,7 +17,11 @@
 //   {{strategy.order.alert_message}}, webhook = adresse PickMyTrade. La créer compte et graphique à plat.
 //   Après TOUT changement de réglage : supprimer l'alerte et la recréer.
 // LIMITES : le tableau et le testeur montrent la simulation. Les vrais prix et la vraie marge sont chez le courtier.
-//   Le bot ne voit ni l'autre graphique, ni les trades pris à la main, ni les autres comptes.
+//   Le bot ne voit ni les trades pris à la main, ni les autres comptes. Il lit la tendance de l'autre indice, pas ses
+//   trades. Ne pas trader à la main le même indice sur ce compte : le « close » du bot fermerait ce trade.
+//   Si l'alerte redémarre pendant un trade, la simulation peut l'oublier : il reste le stop et l'objectif chez le
+//   courtier, et un contrôle à la main à 22h15.
+// DÉMARRAGE CONSEILLÉ (relecture de TALOS, 25/12) : MNQ seul. L'arrêt du jour et la marge sont alors ceux du compte.
 // ══════════════════════════════════════════════════════════════
 strategy("LucidBot V4", shorttitle="LUCIDBOT V4", overlay=true,
      initial_capital=50000, currency=currency.USD,
@@ -25,7 +29,7 @@ strategy("LucidBot V4", shorttitle="LUCIDBOT V4", overlay=true,
      commission_type=strategy.commission.cash_per_contract, commission_value=1.25,
      slippage=1,
      margin_long=1, margin_short=1,
-     process_orders_on_close=false, calc_on_every_tick=true, calc_on_order_fills=false,
+     process_orders_on_close=false, calc_on_every_tick=false, calc_on_order_fills=false,
      fill_orders_on_standard_ohlc=true,
      max_labels_count=500, max_lines_count=500, max_boxes_count=500)
 
@@ -39,8 +43,9 @@ grp_r = "2. Risque"
 rk_mode  = input.string("Évaluation", "Mode", group=grp_r, options=["Évaluation", "Funded", "Libre"], tooltip="Évaluation : 400 $ en 2 min, 700 $ en 15 min. Funded : 300 $ et 600 $. Libre : le montant ci-dessous.")
 rk_libre = input.float(200, "Risque par trade en mode Libre ($)", group=grp_r, minval=10, step=10)
 rk_autre = input.string("Auto (MNQ plein, MES moitié)", "Autre indice sur le même compte", group=grp_r, options=["Auto (MNQ plein, MES moitié)", "Plein risque", "Moitié"], tooltip="Un graphique ne sait pas si l'autre indice est ouvert. Auto garde le total sous une fois et demie le risque.")
-rk_marge = input.float(1785, "Marge avant la perte max ($)", group=grp_r, minval=0, step=5, tooltip="Solde moins plancher, à la date ci-dessous. Le bot la suit ensuite avec ses propres trades, sur ce graphique seulement. À remettre à jour avant de recréer l'alerte.")
-rk_dep   = input.time(timestamp("2027-01-04T00:00:00+01:00"), "Date de cette marge", group=grp_r)
+rk_opp   = input.bool(true, "Jamais MNQ et MES en sens opposé", group=grp_r, tooltip="Le bot lit la tendance de l'autre indice. Si elle a permis un trade opposé pendant les 16 dernières bougies, le signal est laissé.")
+rk_marge = input.float(1785, "Marge avant la perte max ($)", group=grp_r, minval=0, step=5, tooltip="Solde moins plancher, à la date et l'heure ci-dessous. Le bot la suit ensuite avec les trades simulés de ce graphique. À ressaisir AVEC la date à chaque création d'alerte.")
+rk_dep   = input.time(timestamp("2027-01-04T00:00:00+01:00"), "Date et heure de cette marge", group=grp_r, tooltip="Mettre l'heure de création de l'alerte. Après 31 jours, le bot n'ouvre plus de trade tant que la marge et la date ne sont pas ressaisies.")
 rk_seuil = input.float(1250, "Moitié du risque sous cette marge ($)", group=grp_r, minval=0, step=50)
 rk_qmax  = input.int(40, "Micros maximum", group=grp_r, minval=1, maxval=60, tooltip="40 = maximum d'un Lucid Flex 50k. Mettre 1 pour les premiers trades de contrôle.")
 
@@ -495,6 +500,38 @@ f_cren(int t) =>
          jr_ven and dw == dayofweek.friday and m >= 16 * 60 + 30 ? 3 :
          not we and m >= (jr_plage == "9h → 22h" ? 9 * 60 : 15 * 60 + 30) and m < 22 * 60 ? 1 : 0
 f_crTxt(int c) => c == 4 ? "Jour sans trade" : c == 3 ? "Vendredi après 16h30" : c == 1 ? jr_plage : "Hors créneau"
+// AUTRE INDICE : un trade n'y est possible que si ses bougies 1 h, 4 h (et 15 min en 2 min) sont toutes dans le même sens.
+// S'il n'a jamais été aligné à l'opposé pendant la durée d'un trade, aucun trade opposé ne peut y être ouvert.
+au_sym = syminfo.prefix + ":" + (es ? str.replace(syminfo.ticker, "MES", "MNQ") : str.replace(syminfo.ticker, "MNQ", "MES"))
+au_ha  = ticker.heikinashi(au_sym)
+[au_o, au_h, au_l, au_c] = request.security(au_sym, timeframe.period, [open, high, low, close], ignore_invalid_symbol=true)
+au_1o  = request.security(au_ha, "60",  open, lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
+au_4o  = request.security(au_ha, "240", open, lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
+au_15o = request.security(au_ha, "15",  open, lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
+// corps HA de la bougie en cours, même calcul que f_fiForming
+f_auCorps(simple string tf, float haO) =>
+    var float fo = na
+    var float fh = na
+    var float fl = na
+    if timeframe.change(tf) or na(fo)
+        fo := au_o
+        fh := au_h
+        fl := au_l
+    else
+        fh := math.max(fh, au_h)
+        fl := math.min(fl, au_l)
+    (fo + fh + fl + au_c) / 4 - haO
+au_b1  = f_auCorps("60", au_1o)
+au_b4  = f_auCorps("240", au_4o)
+au_b15 = f_auCorps("15", au_15o)
+au_L   = au_b1 > 0 and au_b4 > 0 and (not tf_2 or au_b15 > 0)
+au_S   = au_b1 <= 0 and au_b4 <= 0 and (not tf_2 or au_b15 <= 0)
+au_nL  = ta.barssince(au_L)
+au_nS  = ta.barssince(au_S)
+au_na  = na(au_b1) or na(au_b4) or na(au_b15)      // autre indice illisible : on ne trade pas
+f_oppose(int d) =>
+    n = d > 0 ? au_nS : au_nL
+    rk_opp and (au_na or (not na(n) and n <= x_tBar + 1))
 // heure de sortie : 16 bougies, avancée à 22h15 Paris ou à « À plat avant »
 f_sortie(int t) =>
     zp = "Europe/Paris"
@@ -514,6 +551,8 @@ f_sortie(int t) =>
 // ══════════════════════════════════════════════════════════════
 w_sym = w_symI == "" ? syminfo.root + "1!" : w_symI
 w_ok  = w_on and w_tok != "" and w_acc != ""
+w_age = timenow - rk_dep > 31 * 86400000 or rk_dep > timenow      // marge trop vieille ou datée dans le futur
+w_ent = w_ok and not w_age                                        // les sorties, elles, partent toujours
 f_wHead(string data, int q) =>
     '{"symbol":"' + w_sym + '","strategy_name":"LucidBot","date":"' + str.format_time(timenow, "yyyy-MM-dd'T'HH:mm:ss'Z'", "UTC") + '","data":"' + data + '","quantity":' + str.tostring(q) + ',"price":' + f_px(r_c)
 f_wTail() =>
@@ -607,12 +646,13 @@ if ok_g and barstate.isconfirmed and m_d == 0 and (co_L or co_S)
         m_d := d
         m_x := x_atrK * r_atr
         m_q := f_tq(m_x)
-        m_v := god and ar == 0 and m_q >= 1
+        op   = f_oppose(d)
+        m_v := god and ar == 0 and m_q >= 1 and not op
         m_p := na
         m_b := na
         m_s := ""
         if god and not m_v
-            d_tx := (d > 0 ? "long" : "short") + " laissé · " + (ar > 0 ? "arrêt du jour" : "1 micro dépasse le risque")
+            d_tx := (d > 0 ? "long" : "short") + " laissé · " + (ar > 0 ? "arrêt du jour" : op ? "autre indice opposé" : "1 micro dépasse le risque")
         if m_v
             n_go := true
             m_e0 := math.round_to_mintick(r_c)
@@ -645,7 +685,7 @@ if barstate.isconfirmed and pos != 0
         strategy.close_all(comment="fin", alert_message=f_wFlat(), disable_alert=not w_ok)
 if n_go and pos == 0
     o_x := m_x
-    strategy.entry(m_d > 0 ? "L" : "S", m_d > 0 ? strategy.long : strategy.short, qty=m_q, comment="GODLIKE " + str.tostring(m_q), alert_message=f_wEntree(m_d, m_q, m_x, x_tpR * m_x), disable_alert=not w_ok)
+    strategy.entry(m_d > 0 ? "L" : "S", m_d > 0 ? strategy.long : strategy.short, qty=m_q, comment="GODLIKE " + str.tostring(m_q), alert_message=f_wEntree(m_d, m_q, m_x, x_tpR * m_x), disable_alert=not w_ent)
     strategy.exit(m_d > 0 ? "XL" : "XS", m_d > 0 ? "L" : "S", loss=math.max(1, math.round(m_x / mt)), profit=math.max(1, math.round(x_tpR * m_x / mt)), comment_loss="stop", comment_profit="objectif", alert_message=f_wFlat(), disable_alert=not w_ok)
 
 // ══════════════════════════════════════════════════════════════
@@ -693,8 +733,8 @@ if barstate.islast and ai_tab
         f_l(5, "Sortie au plus tard", en_t ? f_h(m_l) : "–", en_t ? k_txt : pale)
         f_l(6, "Risque du prochain", str.tostring(f_risque(), "#") + " $ · " + rk_mode + (f_risque() < rk_plein ? (rk_moit ? " · moitié (autre indice)" : " · moitié (marge)") : ""), k_txt)
         f_l(7, "Aujourd'hui", str.tostring(j_n) + (j_n > 1 ? " trades · " : " trade · ") + str.tostring(j_sl) + " SL · " + f_sg(j_pl) + " $", k_txt)
-        f_l(8, "Marge estimée", str.tostring(mg, "#,##0") + " $", mg < rk_seuil ? k_oran : k_txt)
+        f_l(8, "Marge estimée", str.tostring(mg, "#,##0") + " $ · depuis le " + str.format_time(rk_dep, "dd/MM HH:mm", "Europe/Paris"), mg < rk_seuil ? k_oran : k_txt)
         f_l(9, "Dernier", d_tx, k_txt)
-        f_l(10, "Ordres", w_ok ? "ENVOYÉS · " + w_sym : w_on ? "BLOQUÉS · token ou compte vide" : "COUPÉS", k_txt)
-        table.cell_set_bgcolor(tb, 1, 10, w_ok ? k_vert : k_bord)
+        f_l(10, "Ordres", w_ent ? "ENVOYÉS · " + w_sym : w_ok ? "BLOQUÉS · marge et date à ressaisir" : w_on ? "BLOQUÉS · token ou compte vide" : "COUPÉS", k_txt)
+        table.cell_set_bgcolor(tb, 1, 10, w_ent ? k_vert : k_bord)
         f_l(11, "Calculé à", str.format_time(timenow, "HH:mm:ss", "Europe/Paris"), color.new(k_txt, 40))
