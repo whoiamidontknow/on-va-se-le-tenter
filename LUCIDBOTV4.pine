@@ -23,7 +23,7 @@
 //   courtier, et un contrôle à la main à 22h15.
 // DÉMARRAGE CONSEILLÉ (relecture de TALOS, 25/12) : MNQ seul. L'arrêt du jour et la marge sont alors ceux du compte.
 // ══════════════════════════════════════════════════════════════
-strategy("LucidBot V4", shorttitle="LUCIDBOT V4", overlay=true,
+strategy("LucidBot V4", shorttitle="LUCIDBOT V4", overlay=true, behind_chart=false,
      initial_capital=50000, currency=currency.USD,
      default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=0,
      commission_type=strategy.commission.cash_per_contract, commission_value=1.25,
@@ -715,7 +715,7 @@ if barstate.isfirst and ai_tab
     table.merge_cells(tb, 0, 0, 1, 0)
     table.merge_cells(tb, 0, 1, 1, 1)
     table.merge_cells(tb, 0, 2, 1, 2)
-if barstate.islast and ai_tab
+if (barstate.islast or barstate.islastconfirmedhistory) and ai_tab
     table.clear(tb, 0, 3, 1, 11)
     titre = "LUCIDBOT V4  ·  " + syminfo.root + (tf_2 ? "  ·  2 min F15 b" : tf_15 ? "  ·  15 min" : "")
     f_titre(0, titre, k_or, k_fond, sz)
