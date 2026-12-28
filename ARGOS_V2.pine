@@ -1,7 +1,10 @@
 //@version=6
 // ══════════════════════════════════════════════════════════════
 // A.R.G.O.S V2 (23/12/2026) : trades du 56 simulés en interne, deux lectures de l'historique.
-// STRATEGY() DE SIMULATION : aucun alert(), alert_message, webhook ni jeton. Ne pas créer d'alerte dessus.
+// STRATEGY() DE SIMULATION : aucun ordre réel, alert_message, webhook ni jeton.
+// ALERTES (28/12/2026) : à lire et à trader à la main. Condition de l'alerte = A.R.G.O.S V2, « Appels de fonction alert()
+//    uniquement ». GODLIKE du flux principal, lecture D : entrée, stop ou objectif touché, sortie au temps. Une alerte
+//    garde les réglages du jour où elle est créée : après un changement de réglage ou de code, la recréer.
 // GRAPHIQUE : MNQ1! ou MES1!, Heikin Ashi, 2 min, 5 min (pour information) ou 15 min.
 //
 // 1. FLUX (un trade à la fois chacun). 2 min : F15 b (bougie 15 min en cours dans le sens), F15 k (bougie 15 min
@@ -86,6 +89,10 @@ rk_mode = input.string("Libre", "Mode", group=grp_ai, options=["Évaluation", "F
 rk_marge = input.float(2000, "Marge restante avant la perte max ($)", group=grp_ai, minval=0, step=50, tooltip="À mettre à jour à la main. Sous 1 250 $, le risque est divisé par deux en Évaluation et en Funded.")
 rk_autre = input.bool(false, "L'autre indice est ouvert", group=grp_ai, tooltip="À cocher quand tu as déjà un trade du même flux ouvert sur l'autre indice (MES si tu es sur MNQ, et l'inverse) : risque divisé par deux. À décocher quand il est fini. Deux signaux à la même minute : MNQ à plein risque, coche seulement sur MES.")
 te_tai = input.string("Selon le risque", "Taille dans le testeur", group=grp_te, options=["Selon le risque", "Contrats fixes"], tooltip="Selon le risque : micros calculés pour chaque trade depuis son stop et le montant du mode choisi (Libre = « Risque par trade »), 1 au minimum. Les moitiés ne s'appliquent pas à l'historique.")
+grp_al = "Alertes"
+al_on   = input.bool(true, "Envoyer les alertes", group=grp_al, tooltip="Dans TradingView, choisir la condition « Appels de fonction alert() uniquement ». Après un changement de réglage, recréer l'alerte : elle garde les anciens.")
+al_tout = input.bool(false, "Aussi hors créneau", group=grp_al, tooltip="Décoché : seulement 9h-22h, sauf vendredi après 16h30, week-end et jours fériés. En 2 min, la nuit demande aussi « 2 min : montrer et compter la nuit ».")
+al_log  = input.bool(false, "Écrire aussi les alertes passées dans les journaux Pine", group=grp_al, tooltip="Pour comparer avec le journal de la 5669. Menu du script, « Journaux Pine ».")
 
 // ─── Préréglage 56 et réglages par défaut de FIABLE, en dur ───
 e_sigOn  = true
@@ -603,6 +610,7 @@ type Tr
     bool   test   = false   // recopié par le testeur
     bool   plein  = false
     bool   fini   = false
+    bool   al     = false   // alerte d'entrée envoyée
     float  p      = na      // prix d'entrée obtenu
     int    bar    = na      // bougie d'entrée
     string sor    = ""      // sortie au marché décidée à la clôture précédente
@@ -657,6 +665,11 @@ f_compte(Tr t, float x) =>
 f_ligne(string a, string b) => a == "" ? b : a + "\n" + b
 f_sg(float x) => (x >= 0 ? "+" : "−") + str.tostring(math.abs(x), "#,##0")
 
+Tr     av_new = na     // alertes de cette bougie : entrée,
+Tr     av_out = na     // sortie au marché décidée,
+Tr     av_end = na     // stop ou objectif touché
+string av_so  = ""
+float  av_px  = na
 string txH = ""        // textes de cette bougie, au-dessus
 string txB = ""        // et en dessous
 bool fl_L = false, bool fl_S = false, bool fp_L = false, bool fp_S = false
@@ -738,9 +751,15 @@ if array.size(ouv) > 0
                 box.set_text(bx, f_sg(x1 * f_tq(t.dist)) + " $")
                 box.set_text_color(bx, color.black)
                 box.set_text_size(bx, size.normal)
+            if t.al and (so == "Obj" or so == "Stop")
+                av_end := t
+                av_so  := so
+                av_px  := px
             array.remove(ouv, i)
         else if barstate.isconfirmed
             t.sor := fin_apres ? "Fin de séance" : bar_index - t.bar + 1 >= x_tBar ? "Temps" : ""
+            if t.al and t.sor != ""
+                av_out := t
 
 // 2. nouvelle entrée, décidée à la clôture. Un moteur occupé laisse passer le signal
 Tr te_new = na         // entrée à recopier dans le testeur
@@ -791,6 +810,10 @@ if ok_g and barstate.isconfirmed and (co_L or co_S)
                 al_t0  := time_close
                 al_lim := f_sortie(time_close)
                 al_fin := 0
+                av_cr   = f_cren(time_close)
+                t.al   := al_on and t.vu and (al_tout or av_cr == 1 or av_cr == 2)
+                if t.al
+                    av_new := t
 
 // 3. dessins : les plus récents seulement
 while array.size(des) > ds_n
@@ -876,6 +899,28 @@ f_qTxt(float p) =>
     n  = f_q(p)
     r1 = f_risk1(p)
     n > 0 ? str.tostring(n) + (n > 1 ? " micros · " : " micro · ") + str.tostring(n * r1, "#") + " $" : "1 micro = " + str.tostring(r1, "#") + " $"
+
+// ══════════════════════════════════════════════════════════════
+// ALERTES (à la clôture de la bougie). Prix : ceux du tableau, donc ceux de la 5669
+// ══════════════════════════════════════════════════════════════
+av_nom = "ARGOS · " + syminfo.root + (tf_2 ? " 2 min F15 b" : tf_15 ? " 15 min" : " 5 min (pour information)") + " · "
+f_lim() =>          // limite d'entrée, arrondie du côté qui garde RR ≥ minimum
+    l0 = (al_t + ai_rr * al_s) / (1 + ai_rr) / mt
+    (al_dir > 0 ? math.floor(l0 + 1e-6) : math.ceil(l0 - 1e-6)) * mt
+f_al(string m, int t) =>
+    if al_log
+        log.info(str.format_time(t, "dd/MM HH:mm", "Europe/Paris") + " · " + m)
+    alert(m, alert.freq_once_per_bar_close)
+if not na(av_end)
+    f_al(av_nom + "trade terminé : " + (av_so == "Obj" ? "OBJECTIF touché" : "STOP touché") + " à " + f_px(av_px) + " · " + f_sg((av_px - av_end.p) * av_end.d * pv - 2.5) + " $ par micro", time_close)
+if not na(av_out)
+    f_al(av_nom + "SORTIE au marché si le trade est encore ouvert : " + (av_out.sor == "Temps" ? str.tostring(x_tBar) + " bougies écoulées" : "fin de séance") + " · prix ≈ " + f_px(r_c), time_close)
+if not na(av_new)
+    f_al(av_nom + "GODLIKE · " + (al_dir > 0 ? "ACHAT (long)" : "VENTE (short)") +
+         "\nEntrée ≈ " + f_px(al_e) + " · Stop " + f_px(al_s) + " · Objectif " + f_px(al_t) +
+         "\nPrix limite : " + (al_dir > 0 ? "achat ≤ " : "vente ≥ ") + f_px(f_lim()) + " (RR " + str.tostring(ai_rr, "0.00") + ")" +
+         (f_q(al_e) == 0 ? "\nLAISSE · risque trop grand : " : "\nTaille : ") + f_qTxt(al_e) + " (risque " + rk_txt + ")" +
+         "\nSortie au plus tard " + f_h(al_lim) + " · " + f_crTxt(f_cren(al_t0)), time_close)
 
 p_tb = ai_pos == "Top Center" ? position.top_center : ai_pos == "Top Right" ? position.top_right : ai_pos == "Middle Right" ? position.middle_right : ai_pos == "Bottom Right" ? position.bottom_right : ai_pos == "Top Left" ? position.top_left : position.bottom_left
 sz   = ai_sz == "Petit" ? size.small : ai_sz == "Normal" ? size.normal : size.large
