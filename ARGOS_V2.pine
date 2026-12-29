@@ -4,8 +4,8 @@
 // STRATEGY() DE SIMULATION : aucun ordre réel, alert_message, webhook ni jeton.
 // ALERTES (28/12/2026) : à lire et à trader à la main. Condition de l'alerte = A.R.G.O.S V2, « Appels de fonction alert()
 //    uniquement ». Une alerte garde les réglages du jour où elle est créée : après un changement, la recréer.
-//    Depuis le 29/12 (demande de Jeremy) : TOUT le flux principal, lecture D, GODLIKE et 56 seul, jour et nuit : entrée,
-//    stop ou objectif touché, sortie au temps. ⭐ = dans le plan. 👀 POUR INFO = pas à prendre, avec la raison.
+//    Depuis le 29/12 (demande de Jeremy) : tous les GODLIKE du flux principal, lecture D, jour et nuit : entrée, stop ou
+//    objectif touché, sortie au temps. ⭐ = dans le plan. 👀 POUR INFO = pas à prendre, avec la raison. 56 seul : sur option.
 // GRAPHIQUE : MNQ1! ou MES1!, Heikin Ashi, 2 min, 5 min (pour information) ou 15 min.
 //
 // 1. FLUX (un trade à la fois chacun). 2 min : F15 b (bougie 15 min en cours dans le sens), F15 k (bougie 15 min
@@ -94,7 +94,7 @@ grp_al = "Alertes"
 al_on   = input.bool(true, "Envoyer les alertes", group=grp_al, tooltip="Dans TradingView, choisir la condition « Appels de fonction alert() uniquement ». Après un changement de réglage, recréer l'alerte : elle garde les anciens.")
 al_jour = input.bool(false, "Seulement de 9h à 22h", group=grp_al, tooltip="Décoché : jour et nuit, comme la 5669. Hors créneau, l'alerte commence par 👀 POUR INFO.")
 al_log  = input.bool(false, "Écrire aussi les alertes passées dans les journaux Pine", group=grp_al, tooltip="Pour comparer avec le journal de la 5669. Menu du script, « Journaux Pine ».")
-al_god  = input.bool(false, "Seulement les GODLIKE", group=grp_al, tooltip="Décoché : aussi les 56 seul, qui commencent par 👀 POUR INFO. Le plan ne prend que les GODLIKE.")
+al_56   = input.bool(false, "Aussi les 56 seul", group=grp_al, tooltip="Décoché : seulement les GODLIKE. Coché : les 56 seul arrivent aussi, avec 👀 POUR INFO. Le plan ne les prend pas.")
 
 // ─── Préréglage 56 et réglages par défaut de FIABLE, en dur ───
 e_sigOn  = true
@@ -818,7 +818,7 @@ if ok_g and barstate.isconfirmed and (co_L or co_S)
                 av_cr  = f_cren(time_close)
                 av_jr  = av_cr == 1 or av_cr == 2
                 t.inf := tf_5 ? "le 5 min n'est pas dans le plan" : not t.gD ? "56 seul, pas un GODLIKE" : av_cr == 3 ? "vendredi après 16h30" : av_cr == 4 ? "jour férié ou sans trade" : not av_jr ? "hors créneau" : ""
-                t.al  := al_on and (t.gD or not al_god) and (av_jr or not al_jour)
+                t.al  := al_on and (t.gD or al_56) and (av_jr or not al_jour)
                 if t.al
                     av_new := t
 
