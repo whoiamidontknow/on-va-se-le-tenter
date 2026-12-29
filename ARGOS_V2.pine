@@ -6,6 +6,8 @@
 //    uniquement ». Une alerte garde les réglages du jour où elle est créée : après un changement, la recréer.
 //    Depuis le 29/12 (demande de Jeremy) : tous les GODLIKE du flux principal, lecture D, jour et nuit : entrée, stop ou
 //    objectif touché, sortie au temps. ⭐ = dans le plan. 👀 POUR INFO = pas à prendre, avec la raison. 56 seul : sur option.
+//    Début du message (seul visible dans la liste) : signe, ARG, indice, LONG ou SHORT. ✅ objectif, ❌ stop, ⏰ sortir.
+//    Alerte, tableau, boîte et traits donnent les MÊMES prix : clôture du signal, stop et objectif depuis elle (29/12).
 // GRAPHIQUE : MNQ1! ou MES1!, Heikin Ashi, 2 min, 5 min (pour information) ou 15 min.
 //
 // 1. FLUX (un trade à la fois chacun). 2 min : F15 b (bougie 15 min en cours dans le sens), F15 k (bougie 15 min
@@ -20,7 +22,8 @@
 // 4. MOTEUR INTERNE : entrée à l'ouverture suivante + 1 tick, stop 3 ATR et objectif 0,6667 R depuis ce prix,
 //    16 bougies, fin de fenêtre 22h15, 1,25 $ par contrat et par côté, 1 tick sur stop et sorties au marché.
 //    Stop et objectif dans la même bougie : ordre supposé par TradingView (extrême le plus proche de l'ouverture).
-// 5. DESSINS : à partir de la bougie d'ENTRÉE. Normal = à prendre (GODLIKE du flux principal, lecture D).
+// 5. DESSINS : à partir de la bougie d'ENTRÉE, aux prix de l'alerte (le moteur 4 et le testeur gardent leur prix d'entrée
+//    simulé, à 1 à 3 ticks près). Normal = à prendre (GODLIKE du flux principal, lecture D).
 //    Pâle = les autres. Pointillé + « graphique seulement » = vu par la lecture H, pas par le direct.
 //    Trades du testeur : textes natifs de TradingView, résultat en $ écrit dans la boîte.
 // 6. TABLEAU PRINCIPAL : celui d'ARGOS V1, lecture D, GODLIKE du flux principal, jour et nuit.
@@ -614,7 +617,11 @@ type Tr
     bool   fini   = false
     bool   al     = false   // alerte d'entrée envoyée
     string inf    = ""      // alerte pour info : pourquoi elle n'est pas à prendre
-    float  p      = na      // prix d'entrée obtenu
+    float  p      = na      // prix d'entrée obtenu (moteur)
+    float  pe     = na      // prix de l'alerte : clôture du signal,
+    float  ps     = na      // stop
+    float  pt     = na      // et objectif
+    bool   finA   = false   // terminé aux prix de l'alerte
     int    bar    = na      // bougie d'entrée
     string sor    = ""      // sortie au marché décidée à la clôture précédente
     array<bool> pris
@@ -631,6 +638,7 @@ type St
     float dd    = 0.0
 var array<Tr> eng = array.new<Tr>(6, na)     // dernier trade de chaque moteur
 var array<Tr> ouv = array.new<Tr>()          // trades en cours
+var array<Tr> sui = array.new<Tr>()          // les mêmes, suivis aux prix de l'alerte (dessins, traits, alertes de fin)
 var array<Tr> des = array.new<Tr>()          // trades dessinés
 var array<label> lab = array.new<label>()
 var array<St> sts = array.new<St>()          // moteur × étiquette (GODLIKE, 56 seul) × colonne (0 total, 1, 2, 3)
@@ -672,7 +680,6 @@ Tr     av_new = na     // alertes de cette bougie : entrée,
 Tr     av_out = na     // sortie au marché décidée,
 Tr     av_end = na     // stop ou objectif touché
 string av_so  = ""
-float  av_px  = na
 string txH = ""        // textes de cette bougie, au-dessus
 string txB = ""        // et en dessous
 bool fl_L = false, bool fl_S = false, bool fp_L = false, bool fp_S = false
@@ -687,12 +694,10 @@ if array.size(ouv) > 0
             t.p     := r_o + t.d * mt
             if t.dessin
                 if ds_box
-                    bs = t.p - t.d * t.dist
-                    bt = t.p + t.d * x_tpR * t.dist
                     st0 = t.grSeul ? line.style_dotted : line.style_solid
-                    t.bR := box.new(bar_index, math.max(t.p, bs), bar_index + 1, math.min(t.p, bs), border_color=color.new(c_risk, t.net ? 55 : 75), border_style=st0, bgcolor=color.new(c_risk, t.net ? 82 : 93))
-                    t.bT := box.new(bar_index, math.max(t.p, bt), bar_index + 1, math.min(t.p, bt), border_color=color.new(c_gain, t.net ? 55 : 75), border_style=st0, bgcolor=color.new(c_gain, t.net ? 82 : 93))
-                    t.lE := line.new(bar_index, t.p, bar_index + 1, t.p, color=color.new(c_trt, t.net ? 0 : 50), style=line.style_dotted, width=1)
+                    t.bR := box.new(bar_index, math.max(t.pe, t.ps), bar_index + 1, math.min(t.pe, t.ps), border_color=color.new(c_risk, t.net ? 55 : 75), border_style=st0, bgcolor=color.new(c_risk, t.net ? 82 : 93))
+                    t.bT := box.new(bar_index, math.max(t.pe, t.pt), bar_index + 1, math.min(t.pe, t.pt), border_color=color.new(c_gain, t.net ? 55 : 75), border_style=st0, bgcolor=color.new(c_gain, t.net ? 82 : 93))
+                    t.lE := line.new(bar_index, t.pe, bar_index + 1, t.pe, color=color.new(c_trt, t.net ? 0 : 50), style=line.style_dotted, width=1)
                 array.push(des, t)
                 if t.d > 0
                     fl_L := fl_L or t.net
@@ -706,10 +711,6 @@ if array.size(ouv) > 0
                         txB := f_ligne(txB, nm)
                     else
                         txH := f_ligne(txH, nm)
-        else if t.dessin
-            box.set_right(t.bR, bar_index)
-            box.set_right(t.bT, bar_index)
-            line.set_x2(t.lE, bar_index)
         // bougie d'entrée : distances arrondies au tick ; ensuite prix exacts, donc premier tick qui les atteint
         prem = bar_index == t.bar
         nS = prem ? math.max(1, math.round(t.dist / mt)) : math.ceil(t.dist / mt - 1e-6)
@@ -754,15 +755,31 @@ if array.size(ouv) > 0
                 box.set_text(bx, f_sg(x1 * f_tq(t.dist)) + " $")
                 box.set_text_color(bx, color.black)
                 box.set_text_size(bx, size.normal)
-            if t.al and (so == "Obj" or so == "Stop")
-                av_end := t
-                av_so  := so
-                av_px  := px
             array.remove(ouv, i)
         else if barstate.isconfirmed
             t.sor := fin_apres ? "Fin de séance" : bar_index - t.bar + 1 >= x_tBar ? "Temps" : ""
-            if t.al and t.sor != ""
+
+// 1 bis. les mêmes trades aux prix de l'alerte, ceux que Jeremy place : dessins et alertes de fin
+if array.size(sui) > 0
+    for i = array.size(sui) - 1 to 0
+        t = array.get(sui, i)
+        if t.dessin and bar_index > t.sig + 1
+            box.set_right(t.bR, bar_index)
+            box.set_right(t.bT, bar_index)
+            line.set_x2(t.lE, bar_index)
+        aS = t.d > 0 ? r_l <= t.ps : r_h >= t.ps
+        aT = t.d > 0 ? r_h >= t.pt : r_l <= t.pt
+        if aS or aT
+            t.finA := true
+            if t.al
+                av_end := t
+                av_so  := aS and aT ? "Deux" : aS ? "Stop" : "Obj"
+        else if barstate.isconfirmed and (fin_apres or bar_index - t.sig >= x_tBar)
+            t.finA := true
+            if t.al
                 av_out := t
+        if t.finA
+            array.remove(sui, i)
 
 // 2. nouvelle entrée, décidée à la clôture. Un moteur occupé laisse passer le signal
 Tr te_new = na         // entrée à recopier dans le testeur
@@ -799,7 +816,11 @@ if ok_g and barstate.isconfirmed and (co_L or co_S)
             t.grSeul := not dD
             t.nom    := (g ? "GODLIKE" : "56 seul") + (not tf_2 or (dD ? dB : hB) ? "" : (dD ? dK : array.get(t.pris, 4)) ? " F15 k" : okB ? " déjà en trade" : " sans F15 b")
             t.dessin := t.vu and (t.net or (dD ? ds_aut : ds_gs))
+            t.pe     := math.round_to_mintick(r_c)
+            t.ps     := math.round_to_mintick(r_c - d * t.dist)
+            t.pt     := math.round_to_mintick(r_c + d * x_tpR * t.dist)
             array.push(ouv, t)
+            array.push(sui, t)
             if t.vu and na(rs_t0)
                 rs_t0 := time_close
             if t.vu and array.get(t.pris, te_m) and f_teTag(te_h ? t.gH : t.gD)
@@ -807,9 +828,9 @@ if ok_g and barstate.isconfirmed and (co_L or co_S)
             // tableau principal : GODLIKE du flux principal, niveaux de l'alerte
             if t.net
                 al_dir := d
-                al_e   := math.round_to_mintick(r_c)
-                al_s   := math.round_to_mintick(r_c - d * t.dist)
-                al_t   := math.round_to_mintick(r_c + d * x_tpR * t.dist)
+                al_e   := t.pe
+                al_s   := t.ps
+                al_t   := t.pt
                 al_t0  := time_close
                 al_lim := f_sortie(time_close)
                 al_fin := 0
@@ -852,10 +873,10 @@ float nvE = na
 float nvS = na
 float nvT = na
 if not na(prin) and ds_lig
-    if prin.plein and not prin.fini and prin.net and prin.vu
-        nvE := prin.p
-        nvS := prin.p - prin.d * prin.dist
-        nvT := prin.p + prin.d * x_tpR * prin.dist
+    if prin.plein and not prin.finA and prin.net and prin.vu
+        nvE := prin.pe
+        nvS := prin.ps
+        nvT := prin.pt
 plot(nvE, "Entrée", color=color.new(#2962FF, 0), style=plot.style_linebr, linewidth=2)
 plot(nvS, "SL",     color=color.new(#FF1744, 0), style=plot.style_steplinebr, linewidth=3)
 plot(nvT, "TP",     color=color.new(#00C853, 0), style=plot.style_linebr, linewidth=3)
@@ -910,8 +931,9 @@ f_qTxt(float p) =>
 // ══════════════════════════════════════════════════════════════
 // ALERTES (à la clôture de la bougie). Prix : ceux du tableau, donc ceux de la 5669
 // ══════════════════════════════════════════════════════════════
-av_nom = "ARGOS · " + syminfo.root + (tf_2 ? " 2 min F15 b" : tf_15 ? " 15 min" : " 5 min") + " · "
-f_avt(Tr t) => (t.inf == "" ? "⭐ " : "👀 POUR INFO · ") + av_nom + (t.gD ? "GODLIKE" : "56 seul") + " · "
+av_nom = tf_2 ? "2 min F15 b" : tf_15 ? "15 min" : "5 min"
+f_deb(string e) => e + " ARG : " + syminfo.ticker + " "      // la liste de TradingView coupe après une vingtaine de lettres
+f_info(Tr t) => t.inf == "" ? "" : " · pour info"
 f_lim(int d, float s, float o) =>          // limite d'entrée, arrondie du côté qui garde RR ≥ minimum
     l0 = (o + ai_rr * s) / (1 + ai_rr) / mt
     (d > 0 ? math.floor(l0 + 1e-6) : math.ceil(l0 - 1e-6)) * mt
@@ -920,19 +942,16 @@ f_al(string m, int t) =>
         log.info(str.format_time(t, "dd/MM HH:mm", "Europe/Paris") + " · " + m)
     alert(m, alert.freq_once_per_bar_close)
 if not na(av_end)
-    f_al(f_avt(av_end) + "trade terminé : " + (av_so == "Obj" ? "OBJECTIF touché" : "STOP touché") + " à " + f_px(av_px) + " · " + f_sg((av_px - av_end.p) * av_end.d * pv - 2.5) + " $ par micro", time_close)
+    a_f = av_so == "Obj" ? av_end.pt : av_end.ps
+    f_al(f_deb(av_so == "Obj" ? "✅" : "❌") + (av_so == "Obj" ? "OBJECTIF touché" : av_so == "Stop" ? "STOP touché" : "STOP et OBJECTIF touchés dans la même bougie, regarde ton compte") + " à " + f_px(a_f) + " · " + f_sg((a_f - av_end.pe) * av_end.d * pv - 2.5) + " $ par micro · " + (av_end.d > 0 ? "long " : "short ") + av_nom + f_info(av_end), time_close)
 if not na(av_out)
-    f_al(f_avt(av_out) + "SORTIE au marché si le trade est encore ouvert : " + (av_out.sor == "Temps" ? str.tostring(x_tBar) + " bougies écoulées" : "fin de séance") + " · prix ≈ " + f_px(r_c), time_close)
+    f_al(f_deb("⏰") + "SORS DU " + (av_out.d > 0 ? "LONG" : "SHORT") + " s'il est encore ouvert : " + (fin_apres ? "fin de séance" : str.tostring(x_tBar) + " bougies écoulées") + " · prix ≈ " + f_px(r_c) + " · " + av_nom + f_info(av_out), time_close)
 if not na(av_new)
-    // mêmes prix que al_e, al_s, al_t pour un GODLIKE
-    a_e = math.round_to_mintick(r_c)
-    a_s = math.round_to_mintick(r_c - av_new.d * av_new.dist)
-    a_o = math.round_to_mintick(r_c + av_new.d * x_tpR * av_new.dist)
-    f_al(f_avt(av_new) + (av_new.d > 0 ? "ACHAT (long)" : "VENTE (short)") +
-         "\nEntrée ≈ " + f_px(a_e) + " · Stop " + f_px(a_s) + " · Objectif " + f_px(a_o) +
+    f_al(f_deb(av_new.inf == "" ? "⭐" : "👀") + (av_new.d > 0 ? "LONG" : "SHORT") + " · " + (av_new.inf == "" ? "" : "POUR INFO · ") + av_nom + " · " + (av_new.gD ? "GODLIKE" : "56 seul") +
+         "\nEntrée ≈ " + f_px(av_new.pe) + " · Stop " + f_px(av_new.ps) + " · Objectif " + f_px(av_new.pt) +
          (av_new.inf != "" ? "\nÀ ne pas prendre : " + av_new.inf :
-          "\nPrix limite : " + (av_new.d > 0 ? "achat ≤ " : "vente ≥ ") + f_px(f_lim(av_new.d, a_s, a_o)) + " (RR " + str.tostring(ai_rr, "0.00") + ")" +
-          (f_q(a_e) == 0 ? "\nLAISSE · risque trop grand : " : "\nTaille : ") + f_qTxt(a_e) + " (risque " + rk_txt + ")") +
+          "\nPrix limite : " + (av_new.d > 0 ? "achat ≤ " : "vente ≥ ") + f_px(f_lim(av_new.d, av_new.ps, av_new.pt)) + " (RR " + str.tostring(ai_rr, "0.00") + ")" +
+          (f_q(av_new.pe) == 0 ? "\nLAISSE · risque trop grand : " : "\nTaille : ") + f_qTxt(av_new.pe) + " (risque " + rk_txt + ")") +
          "\nSortie au plus tard " + f_h(f_sortie(time_close)) + " · " + f_crTxt(f_cren(time_close)), time_close)
 
 p_tb = ai_pos == "Top Center" ? position.top_center : ai_pos == "Top Right" ? position.top_right : ai_pos == "Middle Right" ? position.middle_right : ai_pos == "Bottom Right" ? position.bottom_right : ai_pos == "Top Left" ? position.top_left : position.bottom_left
