@@ -3,8 +3,9 @@
 // A.R.G.O.S V2 (23/12/2026) : trades du 56 simulés en interne, deux lectures de l'historique.
 // STRATEGY() DE SIMULATION : aucun ordre réel, alert_message, webhook ni jeton.
 // ALERTES (28/12/2026) : à lire et à trader à la main. Condition de l'alerte = A.R.G.O.S V2, « Appels de fonction alert()
-//    uniquement ». GODLIKE du flux principal, lecture D : entrée, stop ou objectif touché, sortie au temps. Une alerte
-//    garde les réglages du jour où elle est créée : après un changement de réglage ou de code, la recréer.
+//    uniquement ». Une alerte garde les réglages du jour où elle est créée : après un changement, la recréer.
+//    Depuis le 29/12 (demande de Jeremy) : TOUT le flux principal, lecture D, GODLIKE et 56 seul, jour et nuit : entrée,
+//    stop ou objectif touché, sortie au temps. ⭐ = dans le plan. 👀 POUR INFO = pas à prendre, avec la raison.
 // GRAPHIQUE : MNQ1! ou MES1!, Heikin Ashi, 2 min, 5 min (pour information) ou 15 min.
 //
 // 1. FLUX (un trade à la fois chacun). 2 min : F15 b (bougie 15 min en cours dans le sens), F15 k (bougie 15 min
@@ -91,8 +92,9 @@ rk_autre = input.bool(false, "L'autre indice est ouvert", group=grp_ai, tooltip=
 te_tai = input.string("Selon le risque", "Taille dans le testeur", group=grp_te, options=["Selon le risque", "Contrats fixes"], tooltip="Selon le risque : micros calculés pour chaque trade depuis son stop et le montant du mode choisi (Libre = « Risque par trade »), 1 au minimum. Les moitiés ne s'appliquent pas à l'historique.")
 grp_al = "Alertes"
 al_on   = input.bool(true, "Envoyer les alertes", group=grp_al, tooltip="Dans TradingView, choisir la condition « Appels de fonction alert() uniquement ». Après un changement de réglage, recréer l'alerte : elle garde les anciens.")
-al_tout = input.bool(false, "Aussi hors créneau", group=grp_al, tooltip="Décoché : seulement 9h-22h, sauf vendredi après 16h30, week-end et jours fériés. En 2 min, la nuit demande aussi « 2 min : montrer et compter la nuit ».")
+al_jour = input.bool(false, "Seulement de 9h à 22h", group=grp_al, tooltip="Décoché : jour et nuit, comme la 5669. Hors créneau, l'alerte commence par 👀 POUR INFO.")
 al_log  = input.bool(false, "Écrire aussi les alertes passées dans les journaux Pine", group=grp_al, tooltip="Pour comparer avec le journal de la 5669. Menu du script, « Journaux Pine ».")
+al_god  = input.bool(false, "Seulement les GODLIKE", group=grp_al, tooltip="Décoché : aussi les 56 seul, qui commencent par 👀 POUR INFO. Le plan ne prend que les GODLIKE.")
 
 // ─── Préréglage 56 et réglages par défaut de FIABLE, en dur ───
 e_sigOn  = true
@@ -540,7 +542,7 @@ f_cren(int t) =>
     m  = f_minParis(t)
     dw = dayofweek(t, "Europe/Paris")
     we = dw == dayofweek.saturday or dw == dayofweek.sunday
-    str.contains(jr_fer, str.format_time(t, "yyyy-MM-dd", "Europe/Paris")) ? 4 :
+    str.contains(jr_fer, str.format_time(t, "yyyy-MM-dd", "Europe/Paris")) or str.format_time(t, "MM-dd", "Europe/Paris") == "12-31" ? 4 :
          dw == dayofweek.friday and m >= 16 * 60 + 30 ? 3 :
          not we and m >= 15 * 60 + 30 and m < 22 * 60 ? 1 :
          not we and m >= 9 * 60 and m < 15 * 60 + 30 ? 2 : 0
@@ -611,6 +613,7 @@ type Tr
     bool   plein  = false
     bool   fini   = false
     bool   al     = false   // alerte d'entrée envoyée
+    string inf    = ""      // alerte pour info : pourquoi elle n'est pas à prendre
     float  p      = na      // prix d'entrée obtenu
     int    bar    = na      // bougie d'entrée
     string sor    = ""      // sortie au marché décidée à la clôture précédente
@@ -810,8 +813,12 @@ if ok_g and barstate.isconfirmed and (co_L or co_S)
                 al_t0  := time_close
                 al_lim := f_sortie(time_close)
                 al_fin := 0
-                av_cr   = f_cren(time_close)
-                t.al   := al_on and t.vu and (al_tout or av_cr == 1 or av_cr == 2)
+            // alertes : tout le flux principal, avec la raison quand ce n'est pas à prendre (STRATEGIE_V2 §1 et §4)
+            if array.get(t.pris, m_prin)
+                av_cr  = f_cren(time_close)
+                av_jr  = av_cr == 1 or av_cr == 2
+                t.inf := tf_5 ? "le 5 min n'est pas dans le plan" : not t.gD ? "56 seul, pas un GODLIKE" : av_cr == 3 ? "vendredi après 16h30" : av_cr == 4 ? "jour férié ou sans trade" : not av_jr ? "hors créneau" : ""
+                t.al  := al_on and (t.gD or not al_god) and (av_jr or not al_jour)
                 if t.al
                     av_new := t
 
@@ -903,24 +910,30 @@ f_qTxt(float p) =>
 // ══════════════════════════════════════════════════════════════
 // ALERTES (à la clôture de la bougie). Prix : ceux du tableau, donc ceux de la 5669
 // ══════════════════════════════════════════════════════════════
-av_nom = "ARGOS · " + syminfo.root + (tf_2 ? " 2 min F15 b" : tf_15 ? " 15 min" : " 5 min (pour information)") + " · "
-f_lim() =>          // limite d'entrée, arrondie du côté qui garde RR ≥ minimum
-    l0 = (al_t + ai_rr * al_s) / (1 + ai_rr) / mt
-    (al_dir > 0 ? math.floor(l0 + 1e-6) : math.ceil(l0 - 1e-6)) * mt
+av_nom = "ARGOS · " + syminfo.root + (tf_2 ? " 2 min F15 b" : tf_15 ? " 15 min" : " 5 min") + " · "
+f_avt(Tr t) => (t.inf == "" ? "⭐ " : "👀 POUR INFO · ") + av_nom + (t.gD ? "GODLIKE" : "56 seul") + " · "
+f_lim(int d, float s, float o) =>          // limite d'entrée, arrondie du côté qui garde RR ≥ minimum
+    l0 = (o + ai_rr * s) / (1 + ai_rr) / mt
+    (d > 0 ? math.floor(l0 + 1e-6) : math.ceil(l0 - 1e-6)) * mt
 f_al(string m, int t) =>
     if al_log
         log.info(str.format_time(t, "dd/MM HH:mm", "Europe/Paris") + " · " + m)
     alert(m, alert.freq_once_per_bar_close)
 if not na(av_end)
-    f_al(av_nom + "trade terminé : " + (av_so == "Obj" ? "OBJECTIF touché" : "STOP touché") + " à " + f_px(av_px) + " · " + f_sg((av_px - av_end.p) * av_end.d * pv - 2.5) + " $ par micro", time_close)
+    f_al(f_avt(av_end) + "trade terminé : " + (av_so == "Obj" ? "OBJECTIF touché" : "STOP touché") + " à " + f_px(av_px) + " · " + f_sg((av_px - av_end.p) * av_end.d * pv - 2.5) + " $ par micro", time_close)
 if not na(av_out)
-    f_al(av_nom + "SORTIE au marché si le trade est encore ouvert : " + (av_out.sor == "Temps" ? str.tostring(x_tBar) + " bougies écoulées" : "fin de séance") + " · prix ≈ " + f_px(r_c), time_close)
+    f_al(f_avt(av_out) + "SORTIE au marché si le trade est encore ouvert : " + (av_out.sor == "Temps" ? str.tostring(x_tBar) + " bougies écoulées" : "fin de séance") + " · prix ≈ " + f_px(r_c), time_close)
 if not na(av_new)
-    f_al(av_nom + "GODLIKE · " + (al_dir > 0 ? "ACHAT (long)" : "VENTE (short)") +
-         "\nEntrée ≈ " + f_px(al_e) + " · Stop " + f_px(al_s) + " · Objectif " + f_px(al_t) +
-         "\nPrix limite : " + (al_dir > 0 ? "achat ≤ " : "vente ≥ ") + f_px(f_lim()) + " (RR " + str.tostring(ai_rr, "0.00") + ")" +
-         (f_q(al_e) == 0 ? "\nLAISSE · risque trop grand : " : "\nTaille : ") + f_qTxt(al_e) + " (risque " + rk_txt + ")" +
-         "\nSortie au plus tard " + f_h(al_lim) + " · " + f_crTxt(f_cren(al_t0)), time_close)
+    // mêmes prix que al_e, al_s, al_t pour un GODLIKE
+    a_e = math.round_to_mintick(r_c)
+    a_s = math.round_to_mintick(r_c - av_new.d * av_new.dist)
+    a_o = math.round_to_mintick(r_c + av_new.d * x_tpR * av_new.dist)
+    f_al(f_avt(av_new) + (av_new.d > 0 ? "ACHAT (long)" : "VENTE (short)") +
+         "\nEntrée ≈ " + f_px(a_e) + " · Stop " + f_px(a_s) + " · Objectif " + f_px(a_o) +
+         (av_new.inf != "" ? "\nÀ ne pas prendre : " + av_new.inf :
+          "\nPrix limite : " + (av_new.d > 0 ? "achat ≤ " : "vente ≥ ") + f_px(f_lim(av_new.d, a_s, a_o)) + " (RR " + str.tostring(ai_rr, "0.00") + ")" +
+          (f_q(a_e) == 0 ? "\nLAISSE · risque trop grand : " : "\nTaille : ") + f_qTxt(a_e) + " (risque " + rk_txt + ")") +
+         "\nSortie au plus tard " + f_h(f_sortie(time_close)) + " · " + f_crTxt(f_cren(time_close)), time_close)
 
 p_tb = ai_pos == "Top Center" ? position.top_center : ai_pos == "Top Right" ? position.top_right : ai_pos == "Middle Right" ? position.middle_right : ai_pos == "Bottom Right" ? position.bottom_right : ai_pos == "Top Left" ? position.top_left : position.bottom_left
 sz   = ai_sz == "Petit" ? size.small : ai_sz == "Normal" ? size.normal : size.large
