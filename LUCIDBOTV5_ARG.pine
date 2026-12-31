@@ -3,19 +3,21 @@
 // LUCIDBOT V5 ARG (31/12/2026) : le moteur de signaux d'ARGOS V2 et les ordres PickMyTrade de LucidBot V4, avec le
 // risque évolutif de STRATEGIE_V2.md (marge ÷ 3). V4 reste dans le dossier sans modification.
 //
-// GRAPHIQUES : MNQ1! et MES1!, Heikin Ashi, en 2 min (F15 b GODLIKE) et en 15 min (GODLIKE). Quatre graphiques.
-// UN SYMBOLE = UN SIGNAL QUI ENVOIE. Les deux graphiques 2 min envoient, les deux 15 min simulent « À BLANC »
-//   (P_MNQ et P_MES plus bas).
-// POURQUOI LE 15 MIN N'ENVOIE PAS : le courtier n'a qu'une position par symbole, et deux graphiques ne se parlent pas.
-//   Le « close » d'un signal fermerait le trade de l'autre. Le vrai remède : un seul script par symbole qui calcule
-//   les deux signaux (+15 % de payouts à 7 sur 10, simulation de DAEMON, 31/12). À étudier après les réponses de PickMyTrade.
-//   Le choix est écrit dans le code, pas dans les réglages : deux graphiques ne peuvent pas être réglés différemment.
-// SIGNAUX : toute la chaîne du 56 tourne ; un « 56 seul » ou un signal hors créneau occupe la place en silence.
-//   Seuls les GODLIKE du créneau choisi donnent un ordre. Stop et objectif de l'alerte : 3 ATR et 0,6667 R.
+// GRAPHIQUES : MNQ1! et MES1!, Heikin Ashi, 2 min. Un graphique et une alerte par symbole, rien d'autre.
+// LES DEUX SIGNAUX DANS UN SEUL SCRIPT : le graphique 2 min calcule le 2 min F15 b GODLIKE et lit le 15 min GODLIKE du
+//   même symbole (le même moteur, rejoué sur les bougies 15 min terminées). Un seul script connaît donc tous les
+//   trades du symbole : le « close » d'un signal ne peut pas fermer le trade de l'autre.
+// UN TRADE À LA FOIS PAR SYMBOLE : si un trade est ouvert, l'autre signal est laissé, quel que soit son sens. Les deux
+//   à la même bougie : le 15 min passe. Chaque trade garde le stop, l'objectif et la durée de son signal.
+//   Le 15 min part à la clôture de la bougie 2 min : 0 ou 1 min après l'alerte
+//   attendu ; le retard réel est dans la fenêtre de données. Lu plus de 4 min après, le signal est laissé.
+// Sur un graphique 15 min, le script simule le 15 min « À BLANC » : aucun ordre ne peut partir.
+// SIGNAUX : toute la chaîne du 56 tourne ; un « 56 seul » ou un signal hors créneau occupe la place de SA chaîne en
+//   silence, comme dans la 5669. Seuls les GODLIKE du créneau donnent un ordre. Stop 3 ATR, objectif 0,6667 R.
 // RISQUE (STRATEGIE_V2.md §3) : marge ÷ 3, arrondie aux 10 $ en dessous, 900 $ au plus en évaluation, 600 $ en funded ;
 //   Live : marge ÷ 5, 1 000 $ au plus. Dernière ligne droite en évaluation : ce qui manque ÷ 0,62, si cela tient
-//   sous marge ÷ 2,5. Même calcul que regle() du tableau de score. Moitié, une seule fois : MES si le MNQ vient
-//   de sonner dans le même sens, ou moins de 12 gagnantes sur 20 (case à cocher). Un micro qui dépasse le risque : trade laissé.
+//   sous marge ÷ 2,5. Même calcul que regle() du tableau de score. Moitié, une seule fois : MES si un trade
+//   MNQ est ouvert dans le même sens, ou moins de 12 gagnantes sur 20 (une case par signal). Un micro qui dépasse le risque : trade laissé.
 // ARRÊT DU JOUR, par graphique : MNQ 2 SL, MES 1 SL, plus la perte et le gain maximum réglés.
 // ORDRES : « Envoyer les ordres » décoché par défaut, aucun jeton dans le fichier. Ne jamais publier ce script.
 // ALERTE : condition = cette stratégie, « Exécution des ordres uniquement », message
@@ -26,6 +28,7 @@
 //   trades pris à la main. Ne pas trader à la main le même indice sur ce compte : le « close » du bot le fermerait.
 //   Si l'alerte redémarre pendant un trade, la simulation peut l'oublier : il reste le stop et l'objectif chez le
 //   courtier, et un contrôle à la main à 22h15.
+//   Les trades de l'autre indice sont ceux de ses alertes, pas les vrais : on ne sait pas si son bot les a pris.
 // DÉMARRAGE : seulement après un bon verdict du 2 min (à partir du 06/02/2027), MNQ seul la première semaine.
 // ══════════════════════════════════════════════════════════════
 strategy("LucidBot V5 ARG", shorttitle="LUCIDBOT V5 ARG", overlay=true, behind_chart=false,
@@ -38,11 +41,6 @@ strategy("LucidBot V5 ARG", shorttitle="LUCIDBOT V5 ARG", overlay=true, behind_c
      fill_orders_on_standard_ohlc=true,
      max_labels_count=500, max_lines_count=500, max_boxes_count=500)
 
-// LE SIGNAL QUI ENVOIE LES ORDRES, en minutes, pour chaque symbole (2 ou 15). Ne changer qu'à plat, puis recréer
-// toutes les alertes du symbole.
-P_MNQ = 2
-P_MES = 2
-
 grp_w = "1. Ordres PickMyTrade"
 w_on  = input.bool(false, "Envoyer les ordres au courtier", group=grp_w, tooltip="Décoché : aucun ordre ne part, le tableau affiche ORDRES COUPÉS.")
 w_tok = input.string("", "Token PickMyTrade", group=grp_w, tooltip="À copier avec le bouton du générateur de PickMyTrade, jamais en le relisant à l'écran : une majuscule fausse suffit à tout bloquer.")
@@ -52,12 +50,15 @@ w_symI = input.string("", "Symbole (vide = automatique)", group=grp_w, tooltip="
 grp_r = "2. Risque"
 rk_mode  = input.string("Évaluation", "Mode", group=grp_r, options=["Évaluation", "Funded", "Live", "Libre"], tooltip="Compte futures 50k. Évaluation : marge ÷ 3, 900 $ au plus. Funded : marge ÷ 3, 600 $ au plus. Live : marge ÷ 5, 1 000 $ au plus. Libre : le montant ci-dessous.")
 rk_libre = input.float(200, "Risque par trade en mode Libre ($)", group=grp_r, minval=10, step=10)
-rk_autre = input.string("Auto (MES moitié si MNQ vient de sonner)", "Autre indice sur le même compte", group=grp_r, options=["Auto (MES moitié si MNQ vient de sonner)", "Plein risque", "Moitié"], tooltip="Auto : le graphique MES lit les GODLIKE du MNQ. Si le MNQ a sonné dans le même sens à la même bougie ou dans les 16 précédentes (un trade dure 16 bougies au plus), le MES est à moitié. Le MNQ est toujours plein.")
-rk_opp   = input.bool(true, "Jamais MNQ et MES en sens opposé", group=grp_r, tooltip="Le bot lit la tendance de l'autre indice. Si elle a permis un trade opposé qui pourrait être encore ouvert (jusqu'à 4 h 15 quand l'autre indice trade en 15 min), le signal est laissé.")
+sg_src   = input.string("2 min et 15 min", "Signaux tradés", group=grp_r, options=["2 min et 15 min", "2 min seul", "15 min seul"], tooltip="Sur le graphique 2 min. « 2 min seul » allège aussi le calcul.")
+rk_autre = input.string("Auto (MES moitié si MNQ ouvert)", "Autre indice sur le même compte", group=grp_r, options=["Auto (MES moitié si MNQ ouvert)", "Le second à moitié, MNQ compris", "Plein risque", "Moitié"], tooltip="Auto : MES à moitié si une alerte MNQ de même sens est encore ouverte ou sonne à la même bougie ; MNQ toujours plein. « Le second à moitié, MNQ compris » : MNQ aussi à moitié si le MES était ouvert avant. À choisir seulement quand le bot trade les deux.")
+rk_opp   = input.bool(true, "Jamais MNQ et MES en sens opposé", group=grp_r, tooltip="Le signal est laissé si l'autre indice a donné un GODLIKE opposé dont le trade pourrait être encore ouvert (34 min en 2 min, 4 h 15 en 15 min).")
+au_lire  = input.bool(true, "Lire les vrais signaux de l'autre indice", group=grp_r, tooltip="Décocher seulement si TradingView dit que le calcul est trop long. Le bot se sert alors de la tendance de l'autre indice pour le sens opposé (plus prudent), et le MES est toujours à moitié.")
 rk_marge = input.float(1785, "Marge avant la perte max ($)", group=grp_r, minval=0, step=5, tooltip="Solde moins plancher, à la date et l'heure ci-dessous. Le bot la suit ensuite avec les trades simulés de ce graphique. À ressaisir AVEC la date chaque samedi, et à chaque création d'alerte.")
 rk_dep   = input.time(timestamp("2027-01-04T00:00:00+01:00"), "Date et heure de cette marge", group=grp_r, tooltip="Mettre l'heure de création de l'alerte. Après 31 jours, le bot n'envoie plus d'entrée tant que la marge et la date ne sont pas ressaisies.")
 rk_manque = input.float(2499, "Évaluation : ce qu'il manque pour valider ($)", group=grp_r, minval=0, step=5, tooltip="À la même date que la marge, recopié du tableau de score. Sert à la dernière ligne droite ; une fois le but atteint, le bot n'ouvre plus rien. 0 = éteint.")
-rk_frein = input.bool(false, "Moins de 12 gagnantes sur les 20 dernières alertes", group=grp_r, tooltip="À cocher si le signal de ce graphique a gagné moins de 12 de ses 20 dernières alertes : risque divisé par deux, une seule fois.")
+rk_frein = input.bool(false, "2 min : moins de 12 gagnantes sur les 20 dernières", group=grp_r, tooltip="À cocher si le 2 min F15 b GODLIKE a gagné moins de 12 de ses 20 dernières alertes : risque divisé par deux, une seule fois.")
+rk_frei15 = input.bool(false, "15 min : moins de 12 gagnantes sur les 20 dernières", group=grp_r, tooltip="La même case pour le 15 min GODLIKE.")
 rk_qmax  = input.int(40, "Micros maximum", group=grp_r, minval=1, maxval=60, tooltip="40 = maximum d'un Lucid Flex 50k. Mettre 1 pour les premiers trades de contrôle.")
 
 grp_j = "3. Journée"
@@ -479,8 +480,10 @@ c_txt  = #787B86
 f_px(float v) => str.tostring(v, format.mintick)
 f_sg(float v) => (v >= 0 ? "+" : "−") + str.tostring(math.abs(v), "#,##0")
 
-rk_fixe  = rk_frein or rk_autre == "Moitié"                                  // moitié à chaque trade
-rk_auto  = es and rk_autre == "Auto (MES moitié si MNQ vient de sonner)"     // moitié selon le MNQ
+sg_2     = not tf_2 or sg_src != "15 min seul"        // signal du graphique
+sg_15    = tf_2 and sg_src != "2 min seul"            // signal 15 min lu depuis le 2 min
+rk_tout  = rk_autre == "Moitié" or (es and not au_lire and rk_autre != "Plein risque")      // moitié à chaque trade
+rk_auto  = rk_autre == "Le second à moitié, MNQ compris" or (es and rk_autre == "Auto (MES moitié si MNQ ouvert)")
 rk_eval  = rk_mode == "Évaluation"
 rk_div   = rk_mode == "Live" ? 5.0 : 3.0
 rk_plaf  = rk_eval ? 900.0 : rk_mode == "Funded" ? 600.0 : 1000.0
@@ -501,14 +504,14 @@ if nouv_j
 f_fin() => rk_eval and rk_manque > 0 and mqe > 0 and mqe / 0.62 <= math.min(mg / 2.5, rk_plaf)
 f_plein() =>
     rk_mode == "Libre" ? rk_libre : f_fin() ? math.ceil(mqe / 0.62 / 10 - 1e-9) * 10 : math.floor(math.min(rk_plaf, math.max(0.0, mg) / rk_div) / 10) * 10
-// moitié une seule fois, même si plusieurs raisons sont vraies ; mnq = le MNQ vient de sonner dans le même sens
-f_risque(bool mnq) => rk_fixe or (rk_auto and mnq) ? f_plein() / 2 : f_plein()
+// moitié une seule fois, même si plusieurs raisons sont vraies. u = unité du signal (2 ou 15), autre = l'autre indice est ouvert
+f_risque(int u, bool autre) => rk_tout or (u == 15 ? rk_frei15 : rk_frein) or (rk_auto and autre) ? f_plein() / 2 : f_plein()
 f_pourquoi() =>
     p = rk_mode == "Libre" ? "libre" : f_fin() ? "dernière ligne droite" : mg / rk_div >= rk_plaf ? "plafond " + str.lower(rk_mode) : "marge ÷ " + str.tostring(rk_div, "#")
-    p + (not rk_fixe ? "" : rk_frein ? " · moitié (moins de 12 sur 20)" : " · moitié (réglage)")
-f_tq(float dist, bool mnq) =>
+    p + (rk_tout ? " · moitié à chaque trade" : (rk_frein ? " · 2 min à moitié" : "") + (rk_frei15 ? " · 15 min à moitié" : ""))
+f_tq(float dist, int u, bool autre) =>
     r1 = dist * pv
-    na(r1) or r1 <= 0 ? 0 : math.min(int(math.floor(f_risque(mnq) / r1)), rk_qmax)
+    na(r1) or r1 <= 0 ? 0 : math.min(int(math.floor(f_risque(u, autre) / r1)), rk_qmax)
 // 0 = on trade, sinon la raison de l'arrêt du jour
 f_arret() =>
     sl_max > 0 and j_sl >= sl_max ? 1 : jr_perte > 0 and j_pl <= -jr_perte ? 2 : rk_mode == "Évaluation" and jr_gain > 0 and j_pl >= jr_gain ? 3 : rk_eval and rk_manque > 0 and mqe <= 0 ? 4 : 0
@@ -522,16 +525,103 @@ f_cren(int t) =>
          jr_ven and dw == dayofweek.friday and m >= 16 * 60 + 30 ? 3 :
          not we and m >= (jr_plage == "9h → 22h" ? 9 * 60 : 15 * 60 + 30) and m < 22 * 60 ? 1 : 0
 f_crTxt(int c) => c == 4 ? "Jour sans trade" : c == 3 ? "Vendredi après 16h30" : c == 1 ? jr_plage : "Hors créneau"
-// AUTRE INDICE : un trade n'y est possible que si ses bougies 1 h, 4 h (et 15 min en 2 min) sont toutes dans le même sens.
-// S'il n'a jamais été aligné à l'opposé pendant la durée d'un trade, aucun trade opposé ne peut y être ouvert.
-// Quand l'autre symbole trade sur l'autre unité de temps, ses clôtures tombent au milieu des bougies d'ici : on prend
-// alors les bornes de la tendance pendant chaque bougie (1 h et 4 h seulement). Trop prudent parfois, jamais trop peu.
-au_min = es ? P_MNQ : P_MES                            // unité du signal qui envoie sur l'autre symbole
-moi    = tf_2 ? 2 : 15
-au_dif = au_min != moi
-au_nb  = au_dif ? int(math.ceil((x_tBar + 1) * au_min / moi)) + 1 : x_tBar + 1
+// ══════════════════════════════════════════════════════════════
+// CHAÎNE D'ALERTES : les signaux et leur place, recopiés du moteur de trades de V4 (un signal à la fois, « 56 seul » et
+// hors créneau compris). Aucun risque ni arrêt du jour ici : c'est ce que montrent les alertes. Appelée une seule fois,
+// puis rejouée par request.security sur l'autre unité et sur l'autre indice.
+// Rend : heure du dernier signal, son code (±2 GODLIKE du créneau, ±1 autre), son stop en points, le sens du GODLIKE
+// encore ouvert (0 sinon), l'heure du dernier GODLIKE long et du dernier short.
+// Pas de barstate.isconfirmed ici, exprès : Pine annule les « var » à chaque recalcul d'une bougie en cours, et cette
+// garde ferait rater le 15 min quand sa bougie finit en même temps que celle du graphique. Le tri se fait à la lecture.
+// ══════════════════════════════════════════════════════════════
+f_chaine() =>
+    var int   d  = 0
+    var bool  g  = false
+    var bool  fi = false
+    var float x  = na
+    var float p  = na
+    var int   b  = na
+    var int   t  = na
+    var int   k  = 0
+    var int   tL = na
+    var int   tS = na
+    if d != 0
+        if na(b)
+            b := bar_index
+            p := r_o + d * mt
+        prem = bar_index == b
+        nS = prem ? math.max(1, math.round(x / mt)) : math.ceil(x / mt - 1e-6)
+        nT = prem ? math.max(1, math.round(x_tpR * x / mt)) : math.ceil(x_tpR * x / mt - 1e-6)
+        ps = p - d * nS * mt
+        pt = p + d * nT * mt
+        if fi or (d > 0 ? r_l <= ps or r_h >= pt : r_h >= ps or r_l <= pt)
+            d  := 0
+            fi := false
+        else if fin_apres or bar_index - b + 1 >= x_tBar
+            fi := true
+    if d == 0 and (co_L or co_S)
+        e = co_L ? 1 : -1
+        if (e > 0 ? D_L : D_S) and (not tf_2 or (e > 0 ? f15b_L : f15b_S))
+            d  := e
+            g  := (e > 0 ? gd_L : gd_S) and f_cren(time_close) == 1
+            fi := false
+            x  := x_atrK * r_atr
+            p  := na
+            b  := na
+            t  := time_close
+            k  := e * (g ? 2 : 1)
+            if g and e > 0
+                tL := t
+            if g and e < 0
+                tS := t
+    [t, k, x, g ? d : 0, tL, tS]
+[c_t, c_k, c_x, c_o, c_L, c_S] = f_chaine()
+
+// LE 15 MIN DU MÊME SYMBOLE. En direct, la bougie 15 min en cours n'est pas finie : on demande la bougie en cours et la
+// précédente ([1] écrit en dur), et on garde la dernière qui est TERMINÉE. Le choix se fait hors de l'expression.
+int   h_t = na
+int   h_k = 0
+float h_x = na
+if sg_15
+    [z_c, z_t, z_k, z_x, y_t, y_k, y_x] = request.security(syminfo.tickerid, "15", [time_close, c_t, c_k, c_x, c_t[1], c_k[1], c_x[1]])
+    z_ok = not na(z_c) and z_c <= time_close
+    h_t := z_ok ? z_t : y_t
+    h_k := z_ok ? z_k : y_k
+    h_x := z_ok ? z_x : y_x
+var int h_vu = na          // dernier signal 15 min déjà traité
+bool h_nv = false          // nouveau GODLIKE 15 min à cette bougie
+int  h_re = na             // retard en secondes
+if barstate.isconfirmed and not na(h_t) and (na(h_vu) or h_t > h_vu)
+    h_vu := h_t
+    h_re := int((time_close - h_t) / 1000)
+    h_nv := math.abs(h_k) == 2
+
+// L'AUTRE INDICE : ses vrais signaux, dans l'unité du graphique et en 15 min (terminées), même méthode
+int o_o = 0
+int o_L = na
+int o_S = na
+int p_o = 0
+int p_L = na
+int p_S = na
 au_sym = syminfo.prefix + ":" + (es ? str.replace(syminfo.ticker, "MES", "MNQ") : str.replace(syminfo.ticker, "MNQ", "MES"))
 au_ha  = ticker.heikinashi(au_sym)
+if au_lire
+    [a1, a2, a3] = request.security(au_ha, timeframe.period, [c_o, c_L, c_S], ignore_invalid_symbol=true)
+    o_o := a1
+    o_L := a2
+    o_S := a3
+if au_lire and sg_15
+    [z_c, z1, z2, z3, y1, y2, y3] = request.security(au_ha, "15", [time_close, c_o, c_L, c_S, c_o[1], c_L[1], c_S[1]], ignore_invalid_symbol=true)
+    z_ok = not na(z_c) and z_c <= time_close
+    p_o := z_ok ? z1 : y1
+    p_L := z_ok ? z2 : y2
+    p_S := z_ok ? z3 : y3
+// TENDANCE DE L'AUTRE INDICE : sert à savoir s'il est lisible, et de verrou de secours si « Lire les vrais signaux » est
+// décoché. Un trade n'y est possible que si ses bougies 1 h et 4 h (et 15 min en 2 min) sont dans le même sens.
+// Avec le 15 min, ses clôtures tombent au milieu des bougies d'ici : on prend les bornes de la tendance pendant chaque
+// bougie (1 h et 4 h seulement). Trop prudent parfois, jamais trop peu.
+au_dif = sg_15
+au_nb  = au_dif ? int(math.ceil((x_tBar + 1) * 15 / 2)) + 1 : x_tBar + 1
 [au_o, au_h, au_l, au_c] = request.security(au_sym, timeframe.period, [open, high, low, close], ignore_invalid_symbol=true)
 au_1o  = request.security(au_ha, "60",  open, lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
 au_4o  = request.security(au_ha, "240", open, lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
@@ -561,33 +651,22 @@ au_S   = au_dif ? au_b1B <= 0 and au_b4B <= 0 : au_b1 <= 0 and au_b4 <= 0 and (n
 au_nL  = ta.barssince(au_L)
 au_nS  = ta.barssince(au_S)
 au_na  = na(au_b1) or na(au_b4) or na(au_b15)      // autre indice illisible : on ne trade pas
+f_vif(int t, int ms) => not na(t) and time_close - t <= ms
 f_oppose(int d) =>
-    n = d > 0 ? au_nS : au_nL
-    rk_opp and (au_na or (not na(n) and n <= au_nb))
-// GODLIKE DU MNQ, lus par le graphique MES : le moteur ci-dessus, rejoué tel quel sur le MNQ Heikin Ashi, même unité.
-// Compté jusqu'à 16 bougies après le signal : au-delà, le trade du MNQ est forcément fini. Un signal que le MNQ n'a pas
-// pris (place occupée, arrêt du jour) compte quand même : parfois trop prudent, jamais trop peu.
-bool mq_L = false
-bool mq_S = false
-if es
-    [mq_l, mq_s] = request.security(au_ha, timeframe.period, [co_L and D_L and (not tf_2 or f15b_L) and gd_L, co_S and D_S and (not tf_2 or f15b_S) and gd_S], ignore_invalid_symbol=true)
-    mq_L := mq_l and f_cren(time_close) == 1
-    mq_S := mq_s and f_cren(time_close) == 1
-mq_nL = ta.barssince(mq_L)
-mq_nS = ta.barssince(mq_S)
-f_mnq(int d) =>
-    n = d > 0 ? mq_nL : mq_nS
-    au_na or (not na(n) and n <= x_tBar)      // MNQ illisible : moitié par prudence
-var int mq_t = na        // dernier GODLIKE du MNQ : heure et sens
-var int mq_d = 0
-if (mq_L or mq_S) and barstate.isconfirmed
-    mq_t := time_close
-    mq_d := mq_L ? 1 : -1
-// heure de sortie : 16 bougies, avancée à 22h15 Paris ou à « À plat avant »
-f_sortie(int t) =>
+    n  = d > 0 ? au_nS : au_nL
+    ms = timeframe.in_seconds() * 1000
+    vrai = f_vif(d > 0 ? o_S : o_L, (x_tBar + 1) * ms) or f_vif(d > 0 ? p_S : p_L, (x_tBar + 1) * 900000)
+    rk_opp and (au_na or (au_lire ? vrai : not na(n) and n <= au_nb))
+// trade de même sens ouvert sur l'autre indice ; à la même minute, le MNQ passe d'abord : il ne compte pas le MES
+f_ouvert(int d) =>
+    t2  = d > 0 ? o_L : o_S
+    t15 = d > 0 ? p_L : p_S
+    au_na or (o_o == d and (es or time_close - t2 >= 120000)) or (p_o == d and (es or time_close - t15 >= 120000))
+// heure de sortie : 16 bougies du signal, avancée à 22h15 Paris ou à « À plat avant »
+f_sortie(int t, int u) =>
     zp = "Europe/Paris"
     zc = "America/Chicago"
-    int s = t + x_tBar * timeframe.in_seconds() * 1000
+    int s = t + x_tBar * u * 60000
     fP = timestamp(zp, year(t, zp), month(t, zp), dayofmonth(t, zp), 22, 15)
     fC = timestamp(zc, year(t, zc), month(t, zc), dayofmonth(t, zc), int(bot_fin / 100), bot_fin % 100)
     if fP > t
@@ -601,7 +680,7 @@ f_sortie(int t) =>
 // « dollar_sl » et « dollar_tp » sont des distances en POINTS.
 // ══════════════════════════════════════════════════════════════
 w_sym = w_symI == "" ? syminfo.root + "1!" : w_symI
-w_prop = (tf_2 or tf_15) and moi == (es ? P_MES : P_MNQ)            // ce graphique est celui qui envoie pour ce symbole
+w_prop = tf_2                                                      // seul le graphique 2 min peut envoyer
 w_ok  = w_on and w_prop and w_tok != "" and w_acc != ""            // sinon rien ne part, ni entrée ni sortie
 w_age = timenow - rk_dep > 31 * 86400000 or rk_dep > timenow      // marge trop vieille ou datée dans le futur
 w_ent = w_ok and not w_age                                        // les sorties, elles, partent toujours
@@ -616,11 +695,11 @@ f_wFlat() =>
     f_wHead("close", 0) + f_wTail()
 
 // ══════════════════════════════════════════════════════════════
-// MOTEUR DE TRADES : un trade à la fois, à la clôture des bougies (même code que STRABOT V2)
+// TRADES DU BOT : un à la fois par symbole, à la clôture des bougies (mêmes calculs que V4)
 // ══════════════════════════════════════════════════════════════
 var int    m_q  = 0            // micros
-var int    m_d  = 0            // sens du trade qui occupe la place
-var bool   m_v  = false        // trade du bot (sinon il occupe la place en silence)
+var int    m_d  = 0            // sens du trade ouvert
+var int    m_u  = 2            // unité de son signal : 2 ou 15
 var float  m_x  = na           // distance du stop
 var float  m_p  = na
 var int    m_b  = na
@@ -628,6 +707,7 @@ var string m_s  = ""
 var float  m_e0 = na
 var float  m_s0 = na
 var float  m_t0 = na
+var int    m_h  = na           // heure du signal
 var int    m_l  = na           // heure de sortie au plus tard
 var string d_tx = "–"          // dernier trade du bot, ou dernier signal laissé
 var box    m_bR = na
@@ -639,14 +719,15 @@ bool sortie_marq = false
 bool entree_L = false
 bool entree_S = false
 
+// durée d'un trade : 16 bougies du signal. En 2 min on compte les bougies, comme V4 ; pour le 15 min on compte 4 heures.
+f_temps(int u, int b, int h) => u == 15 and tf_2 ? time_close >= h + x_tBar * 900000 : bar_index - b + 1 >= x_tBar
 if m_d != 0 and barstate.isconfirmed
     if na(m_b)
         m_b := bar_index
         m_p := r_o + m_d * mt
-    if m_v
-        box.set_right(m_bR, bar_index)
-        box.set_right(m_bT, bar_index)
-        line.set_x2(m_lE, bar_index)
+    box.set_right(m_bR, bar_index)
+    box.set_right(m_bT, bar_index)
+    line.set_x2(m_lE, bar_index)
     prem = bar_index == m_b
     nS = prem ? math.max(1, math.round(m_x / mt)) : math.ceil(m_x / mt - 1e-6)
     nT = prem ? math.max(1, math.round(x_tpR * m_x / mt)) : math.ceil(x_tpR * m_x / mt - 1e-6)
@@ -674,71 +755,80 @@ if m_d != 0 and barstate.isconfirmed
             so := "stop"
             px := ps - m_d * mt
     if so != ""
-        if m_v
-            gx = ((px - m_p) * m_d * pv - 2.5) * m_q
-            j_pl += gx
-            j_n  += 1
-            if so == "stop"
-                j_sl += 1
-            if time_close >= rk_dep
-                mg := rk_marge > 2000 ? mg + gx : math.min(2000.0, mg + gx)
-                mqe -= gx
-            d_tx := (m_d > 0 ? "long" : "short") + " · " + so + " · " + f_sg(gx) + " $"
+        gx = ((px - m_p) * m_d * pv - 2.5) * m_q
+        j_pl += gx
+        j_n  += 1
+        if so == "stop"
+            j_sl += 1
+        if time_close >= rk_dep
+            mg := rk_marge > 2000 ? mg + gx : math.min(2000.0, mg + gx)
+            mqe -= gx
+        d_tx := (m_d > 0 ? "long" : "short") + " " + str.tostring(m_u) + " min · " + so + " · " + f_sg(gx) + " $"
         m_d := 0
         m_s := ""
-    else if fin_apres or bar_index - m_b + 1 >= x_tBar
+    else if fin_apres or f_temps(m_u, m_b, m_h)
         m_s := "fin"
-        sortie_marq := m_v
+        sortie_marq := true
 
 bool n_go = false
-if ok_g and barstate.isconfirmed and m_d == 0 and (co_L or co_S)
-    d  = co_L ? 1 : -1
-    if (d > 0 ? D_L : D_S) and (not tf_2 or (d > 0 ? f15b_L : f15b_S))
-        god  = (d > 0 ? gd_L : gd_S) and f_cren(time_close) == 1
-        ar   = f_arret()
+c_nv = barstate.isconfirmed and sg_2 and not na(c_t) and c_t == time_close and math.abs(c_k) == 2      // nouveau GODLIKE du graphique
+h_go = h_nv and h_re <= 240                                                                            // GODLIKE 15 min, lu à temps
+if ok_g and (c_nv or h_go)
+    q15 = h_go                              // les deux à la même bougie : le 15 min passe
+    d   = (q15 ? h_k : c_k) > 0 ? 1 : -1
+    u   = q15 or tf_15 ? 15 : 2
+    x   = q15 ? h_x : c_x
+    ar  = f_arret()
+    op  = f_oppose(d)
+    q   = f_tq(x, u, f_ouvert(d))
+    pris = m_d != 0 or strategy.position_size != 0
+    if pris or ar > 0 or q < 1 or op
+        d_tx := (d > 0 ? "long " : "short ") + str.tostring(u) + " min laissé · " + (pris ? "trade déjà ouvert" : ar > 0 ? f_arTxt(ar) : op ? (au_na ? "autre indice illisible" : "autre indice peut-être opposé") : "1 micro dépasse le risque")
+    else
         m_d := d
-        m_x := x_atrK * r_atr
-        m_q := f_tq(m_x, f_mnq(d))
-        op   = f_oppose(d)
-        m_v := god and ar == 0 and m_q >= 1 and not op
+        m_u := u
+        m_x := x
+        m_q := q
+        m_h := q15 ? h_t : c_t
         m_p := na
         m_b := na
         m_s := ""
-        if god and not m_v
-            d_tx := (d > 0 ? "long" : "short") + " laissé · " + (ar > 0 ? f_arTxt(ar) : op ? (au_na ? "autre indice illisible" : "autre indice peut-être opposé") : "1 micro dépasse le risque")
-        if m_v
-            n_go := true
-            m_e0 := math.round_to_mintick(r_c)
-            m_s0 := math.round_to_mintick(r_c - d * m_x)
-            m_t0 := math.round_to_mintick(r_c + d * x_tpR * m_x)
-            m_l  := f_sortie(time_close)
-            entree_L := d > 0
-            entree_S := d < 0
-            m_bR := box.new(bar_index, math.max(m_e0, m_s0), bar_index + 1, math.min(m_e0, m_s0), border_color=color.new(c_risk, 55), bgcolor=color.new(c_risk, 82))
-            m_bT := box.new(bar_index, math.max(m_e0, m_t0), bar_index + 1, math.min(m_e0, m_t0), border_color=color.new(c_gain, 55), bgcolor=color.new(c_gain, 82))
-            m_lE := line.new(bar_index, m_e0, bar_index + 1, m_e0, color=c_txt, style=line.style_dotted, width=1)
-            array.push(l_bx, m_bR)
-            array.push(l_bx, m_bT)
-            array.push(l_ln, m_lE)
-            while array.size(l_ln) > a_n
-                line.delete(array.shift(l_ln))
-                box.delete(array.shift(l_bx))
-                box.delete(array.shift(l_bx))
+        n_go := true
+        m_e0 := math.round_to_mintick(r_c)
+        m_s0 := math.round_to_mintick(r_c - d * m_x)
+        m_t0 := math.round_to_mintick(r_c + d * x_tpR * m_x)
+        m_l  := f_sortie(m_h, u)
+        entree_L := d > 0
+        entree_S := d < 0
+        m_bR := box.new(bar_index, math.max(m_e0, m_s0), bar_index + 1, math.min(m_e0, m_s0), border_color=color.new(c_risk, 55), bgcolor=color.new(c_risk, 82))
+        m_bT := box.new(bar_index, math.max(m_e0, m_t0), bar_index + 1, math.min(m_e0, m_t0), border_color=color.new(c_gain, 55), bgcolor=color.new(c_gain, 82))
+        m_lE := line.new(bar_index, m_e0, bar_index + 1, m_e0, color=c_txt, style=line.style_dotted, width=1)
+        array.push(l_bx, m_bR)
+        array.push(l_bx, m_bT)
+        array.push(l_ln, m_lE)
+        while array.size(l_ln) > a_n
+            line.delete(array.shift(l_ln))
+            box.delete(array.shift(l_bx))
+            box.delete(array.shift(l_bx))
 
 // ══════════════════════════════════════════════════════════════
 // ORDRES : chaque appel a son message ; rien ne part sans « Envoyer les ordres », token et compte
 // ══════════════════════════════════════════════════════════════
 pos = strategy.position_size
 var float o_x = na
+var int   o_u = 2
+var int   o_h = na
 if barstate.isconfirmed and pos != 0
     ds = pos > 0 ? 1 : -1
     pe = strategy.position_avg_price
     strategy.exit(ds > 0 ? "XL" : "XS", ds > 0 ? "L" : "S", stop=pe - ds * o_x, limit=pe + ds * x_tpR * o_x, comment_loss="stop", comment_profit="objectif", alert_message=f_wFlat(), disable_alert=not w_ok)
-    if fin_apres or bar_index - strategy.opentrades.entry_bar_index(0) + 1 >= x_tBar
+    if fin_apres or f_temps(o_u, strategy.opentrades.entry_bar_index(0), o_h)
         strategy.close_all(comment="fin", alert_message=f_wFlat(), disable_alert=not w_ok)
 if n_go and pos == 0
     o_x := m_x
-    strategy.entry(m_d > 0 ? "L" : "S", m_d > 0 ? strategy.long : strategy.short, qty=m_q, comment="GODLIKE " + str.tostring(m_q), alert_message=f_wEntree(m_d, m_q, m_x, x_tpR * m_x), disable_alert=not w_ent)
+    o_u := m_u
+    o_h := m_h
+    strategy.entry(m_d > 0 ? "L" : "S", m_d > 0 ? strategy.long : strategy.short, qty=m_q, comment="GODLIKE " + str.tostring(m_u) + " min · " + str.tostring(m_q), alert_message=f_wEntree(m_d, m_q, m_x, x_tpR * m_x), disable_alert=not w_ent)
     strategy.exit(m_d > 0 ? "XL" : "XS", m_d > 0 ? "L" : "S", loss=math.max(1, math.round(m_x / mt)), profit=math.max(1, math.round(x_tpR * m_x / mt)), comment_loss="stop", comment_profit="objectif", alert_message=f_wFlat(), disable_alert=not w_ok)
 
 // ══════════════════════════════════════════════════════════════
@@ -747,7 +837,7 @@ if n_go and pos == 0
 plotshape(aff_fl and entree_L, "Entrée long",  style=shape.triangleup,   location=location.belowbar, color=color.new(#00C853, 0), size=size.small, text="L", textcolor=color.new(#00C853, 0))
 plotshape(aff_fl and entree_S, "Entrée short", style=shape.triangledown, location=location.abovebar, color=color.new(#D50000, 0), size=size.small, text="S", textcolor=color.new(#D50000, 0))
 plotshape(aff_fl and sortie_marq, "Sortie au temps", style=shape.xcross, location=location.abovebar, color=color.new(color.orange, 0), size=size.tiny)
-en_t = m_d != 0 and m_v
+en_t = m_d != 0
 plot(en_t ? m_e0 : na, "Entrée",   color=color.new(#2962FF, 0), style=plot.style_linebr, linewidth=2)
 plot(en_t ? m_s0 : na, "Stop",     color=color.new(#FF1744, 0), style=plot.style_linebr, linewidth=3)
 plot(en_t ? m_t0 : na, "Objectif", color=color.new(#00C853, 0), style=plot.style_linebr, linewidth=3)
@@ -770,7 +860,7 @@ if barstate.isfirst and ai_tab
     table.merge_cells(tb, 0, 2, 1, 2)
 if (barstate.islast or barstate.islastconfirmedhistory) and ai_tab
     table.clear(tb, 0, 3, 1, 13)
-    titre = "LUCIDBOT V5 ARG  ·  " + syminfo.root + (tf_2 ? "  ·  2 min F15 b" : tf_15 ? "  ·  15 min" : "")
+    titre = "LUCIDBOT V5 ARG  ·  " + syminfo.root + (tf_2 ? "  ·  " + sg_src : tf_15 ? "  ·  15 min" : "")
     f_titre(0, titre, k_or, k_fond, sz)
     if not ok_g
         f_titre(1, not chart.is_heikinashi ? "Passe le graphique en Heikin Ashi" : na(pv) ? "Le bot ne marche que sur MNQ et MES" : "Le bot ne marche qu'en 2 min et 15 min", k_txt, k_bord, sz)
@@ -780,18 +870,32 @@ if (barstate.islast or barstate.islastconfirmedhistory) and ai_tab
         ar  = f_arret()
         pale = color.new(k_txt, 50)
         f_titre(1, en_t ? "EN POSITION" : ar > 0 ? (ar == 4 ? "ARRÊTÉ · " : "ARRÊTÉ POUR AUJOURD'HUI · ") + f_arTxt(ar) : cr != 1 ? "EN PAUSE · " + f_crTxt(cr) : "PRÊT · attend un signal", k_txt, en_t ? k_vert : ar > 0 ? k_bord : k_gris, szG)
-        f_titre(2, en_t ? (m_d > 0 ? "LONG" : "SHORT") + "  ·  " + f_mic(m_q) + " · " + str.tostring(m_q * m_x * pv, "#") + " $" : "–", en_t ? k_txt : pale, k_fond, szG)
+        f_titre(2, en_t ? (m_d > 0 ? "LONG" : "SHORT") + "  ·  " + f_mic(m_q) + " · " + str.tostring(m_q * m_x * pv, "#") + " $ · " + str.tostring(m_u) + " min" : "–", en_t ? k_txt : pale, k_fond, szG)
         f_l(3, "Stop", en_t ? f_px(m_s0) : "–", en_t ? k_txt : pale)
         f_l(4, "Objectif", en_t ? f_px(m_t0) : "–", en_t ? k_txt : pale)
         f_l(5, "Sortie au plus tard", en_t ? f_h(m_l) : "–", en_t ? k_txt : pale)
         vieux = timenow - rk_dep > 8 * 86400000
-        f_l(6, "Risque du prochain", str.tostring(f_risque(false), "#") + " $ · " + f_pourquoi(), k_txt)
+        f_l(6, "Risque du prochain", (f_risque(2, false) == f_risque(15, false) or not sg_15 ? str.tostring(f_risque(tf_2 ? 2 : 15, false), "#") + " $ · " : "2 min " + str.tostring(f_risque(2, false), "#") + " $, 15 min " + str.tostring(f_risque(15, false), "#") + " $ · ") + f_pourquoi(), k_txt)
         f_l(7, "Marge estimée", str.tostring(mg, "#,##0") + " $ · depuis le " + str.format_time(rk_dep, "dd/MM HH:mm", "Europe/Paris") + (vieux ? " · à ressaisir" : ""), vieux ? k_oran : k_txt)
         f_l(8, "Manque pour valider", rk_eval and rk_manque > 0 ? str.tostring(math.max(0.0, mqe), "#,##0") + " $" : "–", rk_eval and rk_manque > 0 ? k_txt : pale)
         f_l(9, "Aujourd'hui", str.tostring(j_n) + (j_n > 1 ? " trades · " : " trade · ") + str.tostring(j_sl) + " SL · " + f_sg(j_pl) + " $", k_txt)
         f_l(10, "Dernier", d_tx, k_txt)
-        f_l(11, "Ordres", not w_prop ? "À BLANC · " + syminfo.root + " envoie en " + str.tostring(es ? P_MES : P_MNQ) + " min" : w_ent ? "ENVOYÉS · " + w_sym : w_ok ? "BLOQUÉS · marge et date à ressaisir" : w_on ? "BLOQUÉS · token ou compte vide" : "COUPÉS", k_txt)
+        f_l(11, "Ordres", not w_prop ? "À BLANC · seul le graphique 2 min envoie" : w_ent ? "ENVOYÉS · " + w_sym : w_ok ? "BLOQUÉS · marge et date à ressaisir" : w_on ? "BLOQUÉS · token ou compte vide" : "COUPÉS", k_txt)
         table.cell_set_bgcolor(tb, 1, 11, not w_prop ? k_gris : w_ent ? k_vert : k_bord)
-        mq_m = f_mnq(1) or f_mnq(-1)
-        f_l(12, "Dernier signal du MNQ", not es or na(mq_t) ? "–" : (mq_d > 0 ? "long" : "short") + " · " + str.format_time(mq_t, "dd/MM HH:mm", "Europe/Paris") + (mq_m and rk_auto and not rk_fixe ? " · MES à moitié dans ce sens" : ""), mq_m ? k_txt : pale)
+        int  aT = na      // dernier GODLIKE de l'autre indice, toutes unités
+        string aX = "–"
+        for i = 0 to 3
+            v = i == 0 ? o_L : i == 1 ? o_S : i == 2 ? p_L : p_S
+            if not na(v) and (na(aT) or v > aT)
+                aT := v
+                aX := (i % 2 == 0 ? "long" : "short") + (i < 2 and tf_2 ? " 2 min" : " 15 min") + " · " + str.format_time(v, "dd/MM HH:mm", "Europe/Paris")
+        aO = o_o != 0 or p_o != 0
+        f_l(12, "Dernier signal " + (es ? "du MNQ" : "du MES"), not au_lire ? "tendance seulement" : aX + (aO ? " · encore ouvert" : ""), aO ? k_txt : pale)
         f_l(13, "Calculé à", str.format_time(timenow, "HH:mm:ss", "Europe/Paris"), color.new(k_txt, 40))
+
+// CONTRÔLE : tous les GODLIKE 15 min lus depuis le 2 min, pris ou non, à comparer avec ARGOS V2 en 15 min
+plotshape(aff_fl and h_nv and h_k > 0, "15 min lu : long",  style=shape.diamond, location=location.belowbar, color=color.new(#00C853, 30), size=size.tiny, text="15", textcolor=color.new(#00C853, 30))
+plotshape(aff_fl and h_nv and h_k < 0, "15 min lu : short", style=shape.diamond, location=location.abovebar, color=color.new(#D50000, 30), size=size.tiny, text="15", textcolor=color.new(#D50000, 30))
+plot(h_nv ? h_k / 2 : na, "15 min lu : sens", display=display.data_window)
+plot(h_nv ? h_x : na, "15 min lu : stop (points)", display=display.data_window)
+plot(h_nv ? h_re : na, "15 min lu : retard (s)", display=display.data_window)
