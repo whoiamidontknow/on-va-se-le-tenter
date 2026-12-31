@@ -4,16 +4,18 @@
 // risque évolutif de STRATEGIE_V2.md (marge ÷ 3). V4 reste dans le dossier sans modification.
 //
 // GRAPHIQUES : MNQ1! et MES1!, Heikin Ashi, en 2 min (F15 b GODLIKE) et en 15 min (GODLIKE). Quatre graphiques.
-// UN SYMBOLE = UN SIGNAL QUI ENVOIE. Les quatre graphiques simulent, mais un seul par symbole peut envoyer des ordres
-//   (P_MNQ et P_MES plus bas). Pourquoi : deux graphiques ne peuvent pas se parler, et le courtier n'a qu'une position
-//   par symbole. Le « close » d'un signal fermerait le trade de l'autre, et un sens inverse serait exécuté.
+// UN SYMBOLE = UN SIGNAL QUI ENVOIE. Les deux graphiques 2 min envoient, les deux 15 min simulent « À BLANC »
+//   (P_MNQ et P_MES plus bas).
+// POURQUOI LE 15 MIN N'ENVOIE PAS : le courtier n'a qu'une position par symbole, et deux graphiques ne se parlent pas.
+//   Le « close » d'un signal fermerait le trade de l'autre. Le vrai remède : un seul script par symbole qui calcule
+//   les deux signaux (+15 % de payouts à 7 sur 10, simulation de DAEMON, 31/12). À étudier après les réponses de PickMyTrade.
 //   Le choix est écrit dans le code, pas dans les réglages : deux graphiques ne peuvent pas être réglés différemment.
 // SIGNAUX : toute la chaîne du 56 tourne ; un « 56 seul » ou un signal hors créneau occupe la place en silence.
 //   Seuls les GODLIKE du créneau choisi donnent un ordre. Stop et objectif de l'alerte : 3 ATR et 0,6667 R.
 // RISQUE (STRATEGIE_V2.md §3) : marge ÷ 3, arrondie aux 10 $ en dessous, 900 $ au plus en évaluation, 600 $ en funded ;
 //   Live : marge ÷ 5, 1 000 $ au plus. Dernière ligne droite en évaluation : ce qui manque ÷ 0,62, si cela tient
-//   sous marge ÷ 2,5. Même calcul que regle() du tableau de score. Moitié, une seule fois : autre indice, ou moins
-//   de 12 gagnantes sur 20 (case à cocher). Un micro qui dépasse le risque : trade laissé.
+//   sous marge ÷ 2,5. Même calcul que regle() du tableau de score. Moitié, une seule fois : MES si le MNQ vient
+//   de sonner dans le même sens, ou moins de 12 gagnantes sur 20 (case à cocher). Un micro qui dépasse le risque : trade laissé.
 // ARRÊT DU JOUR, par graphique : MNQ 2 SL, MES 1 SL, plus la perte et le gain maximum réglés.
 // ORDRES : « Envoyer les ordres » décoché par défaut, aucun jeton dans le fichier. Ne jamais publier ce script.
 // ALERTE : condition = cette stratégie, « Exécution des ordres uniquement », message
@@ -39,7 +41,7 @@ strategy("LucidBot V5 ARG", shorttitle="LUCIDBOT V5 ARG", overlay=true, behind_c
 // LE SIGNAL QUI ENVOIE LES ORDRES, en minutes, pour chaque symbole (2 ou 15). Ne changer qu'à plat, puis recréer
 // toutes les alertes du symbole.
 P_MNQ = 2
-P_MES = 15
+P_MES = 2
 
 grp_w = "1. Ordres PickMyTrade"
 w_on  = input.bool(false, "Envoyer les ordres au courtier", group=grp_w, tooltip="Décoché : aucun ordre ne part, le tableau affiche ORDRES COUPÉS.")
@@ -50,7 +52,7 @@ w_symI = input.string("", "Symbole (vide = automatique)", group=grp_w, tooltip="
 grp_r = "2. Risque"
 rk_mode  = input.string("Évaluation", "Mode", group=grp_r, options=["Évaluation", "Funded", "Live", "Libre"], tooltip="Compte futures 50k. Évaluation : marge ÷ 3, 900 $ au plus. Funded : marge ÷ 3, 600 $ au plus. Live : marge ÷ 5, 1 000 $ au plus. Libre : le montant ci-dessous.")
 rk_libre = input.float(200, "Risque par trade en mode Libre ($)", group=grp_r, minval=10, step=10)
-rk_autre = input.string("Auto (MNQ plein, MES moitié)", "Autre indice sur le même compte", group=grp_r, options=["Auto (MNQ plein, MES moitié)", "Plein risque", "Moitié"], tooltip="Un graphique ne sait pas si l'autre indice est ouvert. Auto garde le total sous une fois et demie le risque.")
+rk_autre = input.string("Auto (MES moitié si MNQ vient de sonner)", "Autre indice sur le même compte", group=grp_r, options=["Auto (MES moitié si MNQ vient de sonner)", "Plein risque", "Moitié"], tooltip="Auto : le graphique MES lit les GODLIKE du MNQ. Si le MNQ a sonné dans le même sens à la même bougie ou dans les 16 précédentes (un trade dure 16 bougies au plus), le MES est à moitié. Le MNQ est toujours plein.")
 rk_opp   = input.bool(true, "Jamais MNQ et MES en sens opposé", group=grp_r, tooltip="Le bot lit la tendance de l'autre indice. Si elle a permis un trade opposé qui pourrait être encore ouvert (jusqu'à 4 h 15 quand l'autre indice trade en 15 min), le signal est laissé.")
 rk_marge = input.float(1785, "Marge avant la perte max ($)", group=grp_r, minval=0, step=5, tooltip="Solde moins plancher, à la date et l'heure ci-dessous. Le bot la suit ensuite avec les trades simulés de ce graphique. À ressaisir AVEC la date chaque samedi, et à chaque création d'alerte.")
 rk_dep   = input.time(timestamp("2027-01-04T00:00:00+01:00"), "Date et heure de cette marge", group=grp_r, tooltip="Mettre l'heure de création de l'alerte. Après 31 jours, le bot n'envoie plus d'entrée tant que la marge et la date ne sont pas ressaisies.")
@@ -63,7 +65,7 @@ jr_plage = input.string("15h30 → 22h", "Créneau", group=grp_j, options=["15h3
 jr_ven   = input.bool(true, "Vendredi : rien de nouveau après 16h30", group=grp_j)
 jr_fer   = input.text_area("2026-12-24, 2026-12-25, 2026-12-31, 2027-01-01, 2027-01-18, 2027-02-15, 2027-03-26, 2027-05-31, 2027-06-18, 2027-07-05, 2027-09-06, 2027-11-25, 2027-11-26, 2027-12-24", "Jours sans trade (AAAA-MM-JJ)", group=grp_j, tooltip="Fériés et séances raccourcies, à vérifier sur le calendrier du CME.")
 jr_sl    = input.string("Auto (MNQ 2, MES 1)", "Arrêt du jour après", group=grp_j, options=["Auto (MNQ 2, MES 1)", "1 SL", "2 SL", "Jamais"])
-jr_perte = input.float(800, "Arrêt du jour à cette perte ($, 0 = jamais)", group=grp_j, minval=0, step=50)
+jr_perte = input.float(1200, "Arrêt du jour à cette perte ($, 0 = jamais)", group=grp_j, minval=0, step=50)
 jr_gain  = input.float(1000, "Arrêt du jour à ce gain en Évaluation ($, 0 = jamais)", group=grp_j, minval=0, step=50)
 bot_fin  = input.int(1540, "À plat avant (heure de Chicago, HHMM)", group=grp_j, minval=1200, maxval=1558, tooltip="Lucid ferme à 15h45 Chicago : 1540. FundedNext Futures ferme à 15h10 : mettre 1505. Suit les changements d'heure américains.")
 
@@ -477,7 +479,8 @@ c_txt  = #787B86
 f_px(float v) => str.tostring(v, format.mintick)
 f_sg(float v) => (v >= 0 ? "+" : "−") + str.tostring(math.abs(v), "#,##0")
 
-rk_moit  = rk_frein or rk_autre == "Moitié" or (rk_autre == "Auto (MNQ plein, MES moitié)" and es)
+rk_fixe  = rk_frein or rk_autre == "Moitié"                                  // moitié à chaque trade
+rk_auto  = es and rk_autre == "Auto (MES moitié si MNQ vient de sonner)"     // moitié selon le MNQ
 rk_eval  = rk_mode == "Évaluation"
 rk_div   = rk_mode == "Live" ? 5.0 : 3.0
 rk_plaf  = rk_eval ? 900.0 : rk_mode == "Funded" ? 600.0 : 1000.0
@@ -498,14 +501,14 @@ if nouv_j
 f_fin() => rk_eval and rk_manque > 0 and mqe > 0 and mqe / 0.62 <= math.min(mg / 2.5, rk_plaf)
 f_plein() =>
     rk_mode == "Libre" ? rk_libre : f_fin() ? math.ceil(mqe / 0.62 / 10 - 1e-9) * 10 : math.floor(math.min(rk_plaf, math.max(0.0, mg) / rk_div) / 10) * 10
-// moitié une seule fois, même si les deux raisons sont vraies
-f_risque() => rk_moit ? f_plein() / 2 : f_plein()
+// moitié une seule fois, même si plusieurs raisons sont vraies ; mnq = le MNQ vient de sonner dans le même sens
+f_risque(bool mnq) => rk_fixe or (rk_auto and mnq) ? f_plein() / 2 : f_plein()
 f_pourquoi() =>
     p = rk_mode == "Libre" ? "libre" : f_fin() ? "dernière ligne droite" : mg / rk_div >= rk_plaf ? "plafond " + str.lower(rk_mode) : "marge ÷ " + str.tostring(rk_div, "#")
-    p + (not rk_moit ? "" : rk_frein ? " · moitié (moins de 12 sur 20)" : " · moitié (autre indice)")
-f_tq(float dist) =>
+    p + (not rk_fixe ? "" : rk_frein ? " · moitié (moins de 12 sur 20)" : " · moitié (réglage)")
+f_tq(float dist, bool mnq) =>
     r1 = dist * pv
-    na(r1) or r1 <= 0 ? 0 : math.min(int(math.floor(f_risque() / r1)), rk_qmax)
+    na(r1) or r1 <= 0 ? 0 : math.min(int(math.floor(f_risque(mnq) / r1)), rk_qmax)
 // 0 = on trade, sinon la raison de l'arrêt du jour
 f_arret() =>
     sl_max > 0 and j_sl >= sl_max ? 1 : jr_perte > 0 and j_pl <= -jr_perte ? 2 : rk_mode == "Évaluation" and jr_gain > 0 and j_pl >= jr_gain ? 3 : rk_eval and rk_manque > 0 and mqe <= 0 ? 4 : 0
@@ -561,6 +564,25 @@ au_na  = na(au_b1) or na(au_b4) or na(au_b15)      // autre indice illisible : o
 f_oppose(int d) =>
     n = d > 0 ? au_nS : au_nL
     rk_opp and (au_na or (not na(n) and n <= au_nb))
+// GODLIKE DU MNQ, lus par le graphique MES : le moteur ci-dessus, rejoué tel quel sur le MNQ Heikin Ashi, même unité.
+// Compté jusqu'à 16 bougies après le signal : au-delà, le trade du MNQ est forcément fini. Un signal que le MNQ n'a pas
+// pris (place occupée, arrêt du jour) compte quand même : parfois trop prudent, jamais trop peu.
+bool mq_L = false
+bool mq_S = false
+if es
+    [mq_l, mq_s] = request.security(au_ha, timeframe.period, [co_L and D_L and (not tf_2 or f15b_L) and gd_L, co_S and D_S and (not tf_2 or f15b_S) and gd_S], ignore_invalid_symbol=true)
+    mq_L := mq_l and f_cren(time_close) == 1
+    mq_S := mq_s and f_cren(time_close) == 1
+mq_nL = ta.barssince(mq_L)
+mq_nS = ta.barssince(mq_S)
+f_mnq(int d) =>
+    n = d > 0 ? mq_nL : mq_nS
+    au_na or (not na(n) and n <= x_tBar)      // MNQ illisible : moitié par prudence
+var int mq_t = na        // dernier GODLIKE du MNQ : heure et sens
+var int mq_d = 0
+if (mq_L or mq_S) and barstate.isconfirmed
+    mq_t := time_close
+    mq_d := mq_L ? 1 : -1
 // heure de sortie : 16 bougies, avancée à 22h15 Paris ou à « À plat avant »
 f_sortie(int t) =>
     zp = "Europe/Paris"
@@ -676,7 +698,7 @@ if ok_g and barstate.isconfirmed and m_d == 0 and (co_L or co_S)
         ar   = f_arret()
         m_d := d
         m_x := x_atrK * r_atr
-        m_q := f_tq(m_x)
+        m_q := f_tq(m_x, f_mnq(d))
         op   = f_oppose(d)
         m_v := god and ar == 0 and m_q >= 1 and not op
         m_p := na
@@ -735,7 +757,7 @@ f_mic(int n) => str.tostring(n) + (n > 1 ? " micros" : " micro")
 p_tb = ai_pos == "Haut centre" ? position.top_center : ai_pos == "Haut droite" ? position.top_right : ai_pos == "Milieu droite" ? position.middle_right : ai_pos == "Bas droite" ? position.bottom_right : ai_pos == "Haut gauche" ? position.top_left : position.bottom_left
 sz   = ai_sz == "Petit" ? size.small : ai_sz == "Normal" ? size.normal : size.large
 szG  = ai_sz == "Petit" ? size.normal : ai_sz == "Normal" ? size.large : size.huge
-var table tb = table.new(p_tb, 2, 13, bgcolor=k_fond, border_width=1, border_color=color.from_gradient(30, 0, 100, k_fond, k_or), frame_width=1, frame_color=k_or)
+var table tb = table.new(p_tb, 2, 14, bgcolor=k_fond, border_width=1, border_color=color.from_gradient(30, 0, 100, k_fond, k_or), frame_width=1, frame_color=k_or)
 f_l(int r, string a, string v, color c) =>
     table.cell(tb, 0, r, a, text_color=k_or, text_size=sz, text_halign=text.align_left, text_valign=text.align_center)
     table.cell(tb, 1, r, v, text_color=c, text_size=sz, text_halign=text.align_right, text_valign=text.align_center)
@@ -747,7 +769,7 @@ if barstate.isfirst and ai_tab
     table.merge_cells(tb, 0, 1, 1, 1)
     table.merge_cells(tb, 0, 2, 1, 2)
 if (barstate.islast or barstate.islastconfirmedhistory) and ai_tab
-    table.clear(tb, 0, 3, 1, 12)
+    table.clear(tb, 0, 3, 1, 13)
     titre = "LUCIDBOT V5 ARG  ·  " + syminfo.root + (tf_2 ? "  ·  2 min F15 b" : tf_15 ? "  ·  15 min" : "")
     f_titre(0, titre, k_or, k_fond, sz)
     if not ok_g
@@ -763,11 +785,13 @@ if (barstate.islast or barstate.islastconfirmedhistory) and ai_tab
         f_l(4, "Objectif", en_t ? f_px(m_t0) : "–", en_t ? k_txt : pale)
         f_l(5, "Sortie au plus tard", en_t ? f_h(m_l) : "–", en_t ? k_txt : pale)
         vieux = timenow - rk_dep > 8 * 86400000
-        f_l(6, "Risque du prochain", str.tostring(f_risque(), "#") + " $ · " + f_pourquoi(), k_txt)
+        f_l(6, "Risque du prochain", str.tostring(f_risque(false), "#") + " $ · " + f_pourquoi(), k_txt)
         f_l(7, "Marge estimée", str.tostring(mg, "#,##0") + " $ · depuis le " + str.format_time(rk_dep, "dd/MM HH:mm", "Europe/Paris") + (vieux ? " · à ressaisir" : ""), vieux ? k_oran : k_txt)
         f_l(8, "Manque pour valider", rk_eval and rk_manque > 0 ? str.tostring(math.max(0.0, mqe), "#,##0") + " $" : "–", rk_eval and rk_manque > 0 ? k_txt : pale)
         f_l(9, "Aujourd'hui", str.tostring(j_n) + (j_n > 1 ? " trades · " : " trade · ") + str.tostring(j_sl) + " SL · " + f_sg(j_pl) + " $", k_txt)
         f_l(10, "Dernier", d_tx, k_txt)
         f_l(11, "Ordres", not w_prop ? "À BLANC · " + syminfo.root + " envoie en " + str.tostring(es ? P_MES : P_MNQ) + " min" : w_ent ? "ENVOYÉS · " + w_sym : w_ok ? "BLOQUÉS · marge et date à ressaisir" : w_on ? "BLOQUÉS · token ou compte vide" : "COUPÉS", k_txt)
         table.cell_set_bgcolor(tb, 1, 11, not w_prop ? k_gris : w_ent ? k_vert : k_bord)
-        f_l(12, "Calculé à", str.format_time(timenow, "HH:mm:ss", "Europe/Paris"), color.new(k_txt, 40))
+        mq_m = f_mnq(1) or f_mnq(-1)
+        f_l(12, "Dernier signal du MNQ", not es or na(mq_t) ? "–" : (mq_d > 0 ? "long" : "short") + " · " + str.format_time(mq_t, "dd/MM HH:mm", "Europe/Paris") + (mq_m and rk_auto and not rk_fixe ? " · MES à moitié dans ce sens" : ""), mq_m ? k_txt : pale)
+        f_l(13, "Calculé à", str.format_time(timenow, "HH:mm:ss", "Europe/Paris"), color.new(k_txt, 40))
