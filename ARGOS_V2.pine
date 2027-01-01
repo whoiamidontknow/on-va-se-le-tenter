@@ -29,10 +29,11 @@
 // 6. TABLEAU PRINCIPAL : celui d'ARGOS V1, lecture D, GODLIKE du flux principal, jour et nuit.
 //    TABLEAU RÉSULTATS : moteur interne, trades terminés, pour 1 micro, frais compris.
 //    Ligne « Risque » : montant du compte choisi dans « Compte » (30/12, demande de Jeremy), moitié si l'autre indice est
-//    ouvert. Auto : Apex + Lucid en 2 min, Tradeify 5669 en 15 min. Apex + Lucid : la plus petite des deux tailles, donc
-//    le même nombre de micros sur les deux. Les montants se recopient du tableau de score, chaque samedi (marge ÷ 3).
+//    ouvert. Auto : Apex + Lucid en 2 min, Tradeify 5669 en 15 min. Apex + Lucid : chacun sa taille (01/01/2027, choix de
+//    Jeremy), l'alerte donne les deux nombres de micros. Avant 15h30, l'Apex seulement. Les montants se recopient du
+//    tableau de score, chaque samedi : Apex marge ÷ 2 (évaluation de 30 jours), les autres marge ÷ 3.
 //    TAILLE DU TESTEUR : micros de chaque trade = plafond en $ / risque d'un micro (stop du trade), arrondi en dessous,
-//    1 au minimum. Sans les moitiés : ce sont des cases du moment, elles fausseraient tout l'historique.
+//    1 au minimum. Apex + Lucid : le plus petit des deux montants. Sans les moitiés : ce sont des cases du moment, elles fausseraient tout l'historique.
 // 7. FÉRIÉS : liste écrite à la main dans les réglages, à revoir chaque année sur le site du CME.
 // ══════════════════════════════════════════════════════════════
 strategy("A.R.G.O.S V2", shorttitle="ARGOS V2", overlay=true, behind_chart=false,
@@ -90,7 +91,7 @@ rs_tab = input.bool(true, "Afficher les résultats", group=grp_rs)
 rs_pos = input.string("Middle Left", "Position des résultats", group=grp_rs, options=["Middle Left", "Top Left", "Bottom Left", "Bottom Center", "Middle Right", "Bottom Right"], tooltip="Pas la même que le tableau principal : TradingView n'en montre qu'un par place.")
 
 // Risque (déclarés en dernier : les réglages déjà enregistrés sur un graphique ne se décalent pas)
-rk_mode = input.string("Auto", "Compte", group=grp_ai, options=["Auto", "Apex + Lucid", "Apex", "Lucid", "Tradeify 5669", "Libre"], tooltip="Auto : Apex + Lucid en 2 min, Tradeify 5669 en 15 min. Apex + Lucid : la plus petite des deux tailles, donc le même nombre de micros sur les deux comptes. Libre : le réglage « Risque par trade ». Les montants de chaque compte sont plus bas.")
+rk_mode = input.string("Auto", "Compte", group=grp_ai, options=["Auto", "Apex + Lucid", "Apex", "Lucid", "Tradeify 5669", "Libre"], tooltip="Auto : Apex + Lucid en 2 min, Tradeify 5669 en 15 min. Apex + Lucid : chacun sa taille, l'alerte donne les deux nombres de micros. Avant 15h30, l'Apex seulement. Libre : le réglage « Risque par trade ». Les montants de chaque compte sont plus bas.")
 rk_marge = input.float(2000, "(plus utilisé) Marge restante", group=grp_ai, minval=0, step=50, active=false, tooltip="Remplacé par les montants de chaque compte : marge ÷ 3 en tient déjà compte. Gardé ici pour ne pas décaler tes réglages.")
 rk_autre = input.bool(false, "L'autre indice est ouvert", group=grp_ai, tooltip="À cocher quand tu as déjà un trade du même flux ouvert sur l'autre indice (MES si tu es sur MNQ, et l'inverse) : risque divisé par deux. À décocher quand il est fini. Deux signaux à la même minute : MNQ à plein risque, coche seulement sur MES.")
 te_tai = input.string("Selon le risque", "Taille dans le testeur", group=grp_te, options=["Selon le risque", "Contrats fixes"], tooltip="Selon le risque : micros calculés pour chaque trade depuis son stop et le montant du compte choisi, 1 au minimum. Les moitiés ne s'appliquent pas à l'historique.")
@@ -100,7 +101,7 @@ al_jour = input.bool(false, "Seulement de 9h à 22h", group=grp_al, tooltip="Dé
 al_log  = input.bool(false, "Écrire aussi les alertes passées dans les journaux Pine", group=grp_al, tooltip="Pour comparer avec le journal de la 5669. Menu du script, « Journaux Pine ».")
 al_56   = input.bool(false, "Aussi les 56 seul", group=grp_al, tooltip="Décoché : seulement les GODLIKE. Coché : les 56 seul arrivent aussi, avec 👀 POUR INFO. Le plan ne les prend pas.")
 // Montants par compte (déclarés en dernier, même raison) : à recopier du tableau de score, page Organisation, chaque samedi
-rk_apex = input.float(510, "Apex : risque par trade ($)", group=grp_ai, minval=10, step=10, tooltip="Marge de l'Apex ÷ 3. Une alerte garde le montant du jour où tu la crées ; le tableau, lui, suit tout de suite.")
+rk_apex = input.float(760, "Apex : risque par trade ($)", group=grp_ai, minval=10, step=10, tooltip="Marge de l'Apex ÷ 2 en évaluation, ÷ 3 une fois financé. Une alerte garde le montant du jour où tu la crées ; le tableau, lui, suit tout de suite.")
 rk_luc  = input.float(590, "Lucid : risque par trade ($)", group=grp_ai, minval=10, step=10, tooltip="Marge du Lucid ÷ 3.")
 rk_tra  = input.float(710, "Tradeify 5669 : risque par trade ($)", group=grp_ai, minval=10, step=10, tooltip="De quoi valider en un TP. Ensuite marge ÷ 3.")
 
@@ -567,7 +568,8 @@ ok_g = chart.is_heikinashi and (tf_2 or tf_5 or tf_15) and not na(pv)
 mt = syminfo.mintick
 // montant du compte choisi, avant moitié
 rk_cpt  = tf_5 ? "Libre" : rk_mode == "Auto" ? (tf_2 ? "Apex + Lucid" : "Tradeify 5669") : rk_mode
-rk_base = rk_cpt == "Apex + Lucid" ? math.min(rk_apex, rk_luc) : rk_cpt == "Apex" ? rk_apex : rk_cpt == "Lucid" ? rk_luc : rk_cpt == "Tradeify 5669" ? rk_tra : ai_risk
+rk_duo  = rk_cpt == "Apex + Lucid"
+rk_base = rk_duo ? math.min(rk_apex, rk_luc) : rk_cpt == "Apex" ? rk_apex : rk_cpt == "Lucid" ? rk_luc : rk_cpt == "Tradeify 5669" ? rk_tra : ai_risk
 // taille d'un trade du testeur (et des dessins) : dist = distance du stop
 f_tq(float dist) =>
     r1 = dist * pv
@@ -920,17 +922,32 @@ f_duree(int ms) =>
     h > 0 ? str.tostring(h) + " h " + str.tostring(m, "00") : str.tostring(m) + " min " + str.tostring(s % 60, "00")
 // risque du trade : moitié si l'autre indice est déjà ouvert. 5 min : montant Libre, sans moitié
 rk_2e    = rk_autre and not tf_5
-rk_max   = rk_2e ? rk_base / 2 : rk_base
+rk_div   = rk_2e ? 2 : 1
+rk_max   = rk_base / rk_div
 rk_nom   = es ? "MNQ" : "MES"
-rk_txt   = rk_cpt + (rk_2e ? ", " + rk_nom + " ouvert" : "") + " · " + str.tostring(rk_max, "#") + " $" + (rk_cpt == "Apex + Lucid" ? " chacun" : "")
+rk_txt   = rk_duo ? "Apex " + str.tostring(rk_apex / rk_div, "#") + " $ · Lucid " + str.tostring(rk_luc / rk_div, "#") + " $" + (rk_2e ? ", " + rk_nom + " ouvert" : "") :
+     rk_cpt + (rk_2e ? ", " + rk_nom + " ouvert" : "") + " · " + str.tostring(rk_max, "#") + " $"
 f_risk1(float p) => (p - al_s) * al_dir * pv      // risque d'un micro au prix p
-f_q(float p) =>
+f_nb(float usd, float r1) => r1 > 0 ? math.min(int(math.floor(usd / r1)), ai_qmax) : 0
+f_q(float p) => f_nb(rk_max, f_risk1(p))
+f_mic(int n, float r1) => n > 0 ? str.tostring(n) + (n > 1 ? " micros · " : " micro · ") + str.tostring(n * r1, "#") + " $" : "1 micro = " + str.tostring(r1, "#") + " $"
+f_qTxt(float p) => f_mic(f_q(p), f_risk1(p))
+// ─── Apex + Lucid : chacun sa taille. ap : l'après-midi, seul moment où le Lucid trade ───
+f_duoMax(bool ap) => (ap ? math.max(rk_apex, rk_luc) : rk_apex) / rk_div      // au-dessus, aucun des deux ne peut prendre
+f_duoBoite(float p, bool ap) =>      // grande ligne du tableau
     r1 = f_risk1(p)
-    r1 > 0 ? math.min(int(math.floor(rk_max / r1)), ai_qmax) : 0
-f_qTxt(float p) =>
-    n  = f_q(p)
+    nA = f_nb(rk_apex / rk_div, r1)
+    nL = f_nb(rk_luc / rk_div, r1)
+    "Apex " + (nA > 0 ? str.tostring(nA) : "–") + (ap ? " · Lucid " + (nL > 0 ? str.tostring(nL) : "–") : "") + " micros"
+// Après un SL, l'alerte garde les anciens montants : on donne la taille à prendre. Apex ÷ 2 : il reste 0,98 de la mise, donc 0,49 ; Lucid ÷ 3 : 0,66
+f_duoTxt(float p, bool ap) =>      // dans l'alerte
     r1 = f_risk1(p)
-    n > 0 ? str.tostring(n) + (n > 1 ? " micros · " : " micro · ") + str.tostring(n * r1, "#") + " $" : "1 micro = " + str.tostring(r1, "#") + " $"
+    nA = f_nb(rk_apex / rk_div, r1)
+    nL = f_nb(rk_luc / rk_div, r1)
+    sA = f_nb(rk_apex * 0.49 / rk_div, r1)
+    sL = f_nb(rk_luc * 0.66 / rk_div, r1)
+    "\nApex : " + (nA > 0 ? f_mic(nA, r1) : "laisse, " + f_mic(0, r1)) + (ap ? "\nLucid : " + (nL > 0 ? f_mic(nL, r1) : "laisse, " + f_mic(0, r1)) : "\nLucid : pas avant 15h30") +
+         "\nAprès un SL : Apex " + (sA > 0 ? str.tostring(sA) : "laisse") + (ap ? ", Lucid " + (sL > 0 ? str.tostring(sL) : "laisse") : "")
 
 // ══════════════════════════════════════════════════════════════
 // ALERTES (à la clôture de la bougie). Prix : ceux du tableau, donc ceux de la 5669
@@ -955,7 +972,7 @@ if not na(av_new)
          "\nEntrée ≈ " + f_px(av_new.pe) + " · Stop " + f_px(av_new.ps) + " · Objectif " + f_px(av_new.pt) +
          (av_new.inf != "" ? "\nÀ ne pas prendre : " + av_new.inf :
           "\nPrix limite : " + (av_new.d > 0 ? "achat ≤ " : "vente ≥ ") + f_px(f_lim(av_new.d, av_new.ps, av_new.pt)) + " (RR " + str.tostring(ai_rr, "0.00") + ")" +
-          (f_q(av_new.pe) == 0 ? "\nLAISSE · risque trop grand : " : "\nTaille : ") + f_qTxt(av_new.pe) + " (risque " + rk_txt + ")") +
+          (rk_duo ? f_duoTxt(av_new.pe, f_cren(time_close) == 1) : (f_q(av_new.pe) == 0 ? "\nLAISSE · risque trop grand : " : "\nTaille : ") + f_qTxt(av_new.pe) + " (risque " + rk_txt + ")")) +
          "\nSortie au plus tard " + f_h(f_sortie(time_close)) + " · " + f_crTxt(f_cren(time_close)), time_close)
 
 p_tb = ai_pos == "Top Center" ? position.top_center : ai_pos == "Top Right" ? position.top_right : ai_pos == "Middle Right" ? position.middle_right : ai_pos == "Bottom Right" ? position.bottom_right : ai_pos == "Top Left" ? position.top_left : position.bottom_left
@@ -993,14 +1010,14 @@ if barstate.islast and ai_tab
             rrOk  = not na(rr) and rr >= ai_rr
             cr0   = f_cren(al_t0)
             crOk  = (cr == 1 or cr == 2) and (cr0 == 1 or cr0 == 2)
-            gros  = f_risk1(r_c) > rk_max      // même 1 micro dépasse le plafond
+            gros  = f_risk1(r_c) > (rk_duo ? f_duoMax(cr == 1) : rk_max)      // même 1 micro dépasse le plafond
             entre = rrOk and crOk and not gros
             // limite arrondie du côté qui garde RR ≥ minimum : vers le bas en long, vers le haut en short
             lim0  = (al_t + ai_rr * al_s) / (1 + ai_rr) / syminfo.mintick
             lim   = (al_dir > 0 ? math.floor(lim0 + 1e-6) : math.ceil(lim0 - 1e-6)) * syminfo.mintick
             f_titre(0, titre + "  ·  signal " + f_h(al_t0), k_or, k_fond, sz)
             f_titre(1, tf_5 ? "POUR INFORMATION" : entre ? "ENTRE" : gros ? "LAISSE · risque trop grand" : cr >= 3 ? "LAISSE · jour ou heure à éviter" : not crOk ? "LAISSE · hors créneau" : "LAISSE · RR trop faible", k_txt, tf_5 ? k_gris : entre ? k_vert : k_bord, szG)
-            f_titre(2, (al_dir > 0 ? "LONG" : "SHORT") + "  ·  " + f_qTxt(r_c), k_txt, f_q(r_c) == 0 ? k_oran : k_fond, szG)
+            f_titre(2, (al_dir > 0 ? "LONG" : "SHORT") + "  ·  " + (rk_duo ? f_duoBoite(r_c, cr == 1) : f_qTxt(r_c)), k_txt, (rk_duo ? gros : f_q(r_c) == 0) ? k_oran : k_fond, szG)
             f_l(3, "Risque", rk_txt, k_txt)
             f_l(4, "Stop", f_px(al_s), k_txt)
             f_l(5, "Objectif", f_px(al_t), k_txt)
